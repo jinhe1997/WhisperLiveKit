@@ -40,6 +40,14 @@ class WhisperLiveKitConfig:
     # quality | balanced | low; see docs/translation-alignatt.md
     alignatt_latency: str = "balanced"
     alignatt_context: str = ""
+    # OpenRouter LLM translation backend (project addition; see spec.md §9 改造 1).
+    # The API key comes from the OPENROUTER_API_KEY environment variable.
+    openrouter_model: str = "openai/gpt-4o-mini"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1/chat/completions"
+    openrouter_context: str = ""
+    # Broadcast fan-out (spec.md §9 改造 2): languages every viewer can choose
+    # from. The /produce -> /live hub translates each line into all of these.
+    broadcast_languages: str = "zh-TW,ja,en"
     vac: bool = True
     vac_chunk_size: float = 0.04
     log_level: str = "DEBUG"

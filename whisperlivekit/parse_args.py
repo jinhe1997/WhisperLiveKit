@@ -787,11 +787,12 @@ def parse_args():
         "--translation-backend",
         type=str,
         default="nllb",
-        choices=["nllb", "alignatt"],
+        choices=["nllb", "alignatt", "openrouter"],
         help="Translation engine for --target-language: 'nllb' (in-process, "
-        "CPU-friendly) or 'alignatt' (Alignatt4LLM sidecar over WebSocket, "
+        "CPU-friendly), 'alignatt' (Alignatt4LLM sidecar over WebSocket, "
         "streaming LLM translation with attention-gated commits; requires a "
-        "running alignatt-mt-server).",
+        "running alignatt-mt-server), or 'openrouter' (batch LLM translation "
+        "via the OpenRouter API; needs the OPENROUTER_API_KEY env var).",
     )
     translation_group.add_argument(
         "--alignatt-url",
@@ -820,6 +821,35 @@ def parse_args():
         default="",
         help="Free-text domain context (talk title, glossary) injected into "
         "the MT prompt for every session.",
+    )
+    translation_group.add_argument(
+        "--openrouter-model",
+        type=str,
+        default="openai/gpt-4o-mini",
+        help="OpenRouter model id for --translation-backend openrouter "
+        "(e.g. openai/gpt-4o-mini, anthropic/claude-3.5-haiku, "
+        "google/gemini-flash-1.5).",
+    )
+    translation_group.add_argument(
+        "--openrouter-base-url",
+        type=str,
+        default="https://openrouter.ai/api/v1/chat/completions",
+        help="OpenRouter (OpenAI-compatible) chat completions endpoint.",
+    )
+    translation_group.add_argument(
+        "--openrouter-context",
+        type=str,
+        default="",
+        help="Free-text domain context (meeting topic, glossary of proper "
+        "nouns) injected into the OpenRouter translation prompt.",
+    )
+    translation_group.add_argument(
+        "--broadcast-languages",
+        type=str,
+        default="zh-TW,ja,en",
+        help="Comma-separated languages the broadcast hub (/produce -> /live) "
+        "translates every line into, so each viewer can pick one client-side. "
+        "Uses the OpenRouter engine; needs OPENROUTER_API_KEY.",
     )
 
     args = parser.parse_args()

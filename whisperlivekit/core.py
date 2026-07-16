@@ -260,9 +260,12 @@ class TranscriptionEngine:
 
         self.translation_model = None
         if config.target_language:
-            if config.lan == 'auto' and config.backend_policy != "simulstreaming":
+            translation_backend = getattr(config, "translation_backend", "nllb")
+            # OpenRouter's LLM detects the source language itself, so it does not
+            # need a fixed --lan (unlike NLLB). Keep the guard for the others.
+            if config.lan == 'auto' and config.backend_policy != "simulstreaming" and translation_backend != "openrouter":
                 raise ValueError('Translation cannot be set with language auto when transcription backend is not simulstreaming')
-            if getattr(config, "translation_backend", "nllb") == "alignatt":
+            if translation_backend == "alignatt":
                 from whisperlivekit.translation_alignatt import AlignAttRemoteEngine
                 self.translation_model = AlignAttRemoteEngine(
                     url=config.alignatt_url,
@@ -270,6 +273,14 @@ class TranscriptionEngine:
                     preset=config.alignatt_preset,
                     latency=config.alignatt_latency,
                     context_text=config.alignatt_context,
+                )
+            elif translation_backend == "openrouter":
+                from whisperlivekit.translation_openrouter import OpenRouterEngine
+                self.translation_model = OpenRouterEngine(
+                    model=config.openrouter_model,
+                    base_url=config.openrouter_base_url,
+                    source_language=config.lan,
+                    context_text=config.openrouter_context,
                 )
             else:
                 if config.backend in {"qwen3-vllm", "qwen3-vllm-metal", "qwen3-streaming"}:
@@ -351,6 +362,9 @@ def online_diarization_factory(args, diarization_backend):
 def online_translation_factory(args, translation_model):
     from whisperlivekit.translation_alignatt import AlignAttRemoteEngine
     if isinstance(translation_model, AlignAttRemoteEngine):
+        return translation_model.new_session(args.target_language)
+    from whisperlivekit.translation_openrouter import OpenRouterEngine
+    if isinstance(translation_model, OpenRouterEngine):
         return translation_model.new_session(args.target_language)
     #should be at speaker level in the future:
     #one shared nllb model for all speaker

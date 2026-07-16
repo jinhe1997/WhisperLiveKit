@@ -29,6 +29,13 @@ def session_translation_factory(args, translation_model, target_language):
         # target degrades to empty translation output with one warning.
         return translation_model.new_session(target_language)
 
+    from whisperlivekit.translation_openrouter import OpenRouterEngine
+
+    if isinstance(translation_model, OpenRouterEngine):
+        # The LLM handles source detection and any target, so no per-target
+        # model reload is needed -- just a fresh per-session accumulator.
+        return translation_model.new_session(target_language)
+
     from nllw import OnlineTranslation
 
     from whisperlivekit.core import _nllw_language_code, online_translation_factory
