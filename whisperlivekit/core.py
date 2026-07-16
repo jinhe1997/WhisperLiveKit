@@ -282,6 +282,7 @@ class TranscriptionEngine:
                     source_language=config.lan,
                     context_text=config.openrouter_context,
                     glossary=load_glossary(getattr(config, "glossary", "")),
+                    confidential=getattr(config, "confidential", False),
                 )
             else:
                 if config.backend in {"qwen3-vllm", "qwen3-vllm-metal", "qwen3-streaming"}:

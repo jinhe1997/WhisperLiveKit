@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
             source_language=config.lan,
             context_text=config.openrouter_context,
             glossary=load_glossary(getattr(config, "glossary", "")),
+            confidential=getattr(config, "confidential", False),
         )
     except Exception as e:
         broadcast_engine = None

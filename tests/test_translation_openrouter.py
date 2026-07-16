@@ -147,6 +147,18 @@ def test_load_glossary(tmp_path):
     assert load_glossary(str(tmp_path / "missing.json")) == {}
 
 
+def test_confidential_mode_forbids_public_openrouter():
+    with pytest.raises(ValueError, match="[Cc]onfidential"):
+        OpenRouterEngine(api_key="k",
+                         base_url="https://openrouter.ai/api/v1/chat/completions",
+                         confidential=True)
+    # an enterprise OpenAI-compatible endpoint is allowed
+    eng = OpenRouterEngine(api_key="k",
+                           base_url="https://myco.openai.azure.com/v1/chat/completions",
+                           confidential=True)
+    assert eng.confidential is True
+
+
 # ---------------------------------------------------------------------------
 # Accumulate-sentence -> translate contract
 # ---------------------------------------------------------------------------

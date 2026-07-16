@@ -867,6 +867,15 @@ def parse_args():
         help="How many preceding lines to pass as context to the OpenRouter "
         "translator for coherence (0 disables).",
     )
+    translation_group.add_argument(
+        "--confidential",
+        action="store_true",
+        default=False,
+        help="Confidential mode (enterprise-cloud-backends-spec): forbid the "
+        "public OpenRouter endpoint for translation; require an enterprise "
+        "OpenAI-compatible endpoint via --openrouter-base-url (e.g. Azure "
+        "OpenAI). No fallback to public APIs.",
+    )
 
     args = parser.parse_args()
     args.transcription = not args.no_transcription

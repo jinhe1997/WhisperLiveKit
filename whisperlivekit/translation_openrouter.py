@@ -201,6 +201,7 @@ class OpenRouterEngine:
         source_language: str = "auto",
         context_text: str = "",
         glossary: Optional[Dict[str, Any]] = None,
+        confidential: bool = False,
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         referer: Optional[str] = None,
@@ -214,6 +215,16 @@ class OpenRouterEngine:
                 "OPENROUTER_API_KEY environment variable (see .env.example)."
             )
         self.base_url = base_url or DEFAULT_BASE_URL
+        # Confidential mode (enterprise-cloud-backends-spec §6): text must not go
+        # to a public third party. Refuse the public OpenRouter endpoint; require
+        # an enterprise OpenAI-compatible endpoint (e.g. Azure OpenAI) instead.
+        if confidential and "openrouter.ai" in self.base_url:
+            raise ValueError(
+                "Confidential mode forbids the public OpenRouter endpoint. Set "
+                "--openrouter-base-url to your enterprise OpenAI-compatible endpoint "
+                "(e.g. Azure OpenAI) and use its key."
+            )
+        self.confidential = confidential
         self.source_language = source_language
         self.context_text = context_text or ""
         self.glossary = glossary or {}

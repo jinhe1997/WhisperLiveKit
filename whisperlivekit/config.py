@@ -49,6 +49,9 @@ class WhisperLiveKitConfig:
     # translation context, for coherence and consistent terminology.
     glossary: str = ""
     openrouter_context_lines: int = 3
+    # Confidential mode (enterprise-cloud-backends-spec §6): forbid the public
+    # OpenRouter endpoint; require an enterprise OpenAI-compatible endpoint.
+    confidential: bool = False
     # Broadcast fan-out (spec.md §9 改造 2): languages every viewer can choose
     # from. The /produce -> /live hub translates each line into all of these.
     broadcast_languages: str = "zh-TW,ja,en"
