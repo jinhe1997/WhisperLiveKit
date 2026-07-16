@@ -138,6 +138,16 @@ _TEMPLATE = r"""<!DOCTYPE html>
       <div class="hint" style="margin-top:10px">參會者開這個網址、右上角各自選語言;大螢幕選「全部」可三語同框投影。</div>
     </div>
     <div class="card">
+      <h2>會議紀錄 Transcript</h2>
+      <div class="row">
+        <a class="link" href="/api/transcript?format=txt" target="_blank">下載 TXT</a>
+        <a class="link" href="/api/transcript?format=json" target="_blank">下載 JSON</a>
+        <a class="link" href="/api/transcript?format=srt&lang=zh-TW" target="_blank">下載 SRT (繁中)</a>
+        <button id="reset">清除紀錄 (新會議)</button>
+      </div>
+      <div class="hint" style="margin-top:8px">下載這場會議完整逐字稿(原文 + 多語譯文)。目前 <span id="tcount">0</span> 句。</div>
+    </div>
+    <div class="card">
       <h2>即時確認 Live check</h2>
       <div id="feed"><div class="hint">開始擷取後,最新字幕會顯示在這裡供你確認品質。</div></div>
     </div>
@@ -182,6 +192,9 @@ async function stop() {
 $("refresh").onclick = applyMode;
 $("start").onclick = start;
 $("stop").onclick = stop;
+if ($("reset")) $("reset").onclick = async () => {
+  if (confirm("清除目前會議紀錄?")) await fetch("/api/transcript/reset", {method:"POST"});
+};
 
 async function poll() {
   try {
@@ -195,6 +208,7 @@ async function poll() {
     $("err").textContent = s.error || "";
     $("start").disabled = s.capturing;
     $("stop").disabled = !s.capturing;
+    if ($("tcount")) $("tcount").textContent = s.transcript_lines ?? 0;
   } catch (e) {}
 }
 setInterval(poll, 500); poll();

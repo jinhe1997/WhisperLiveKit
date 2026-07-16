@@ -400,7 +400,46 @@ async def api_status():
     st = capture_manager.status() if capture_manager else {"capturing": False}
     st["viewers"] = broadcast_hub.viewer_count if broadcast_hub else 0
     st["languages"] = broadcast_hub.languages if broadcast_hub else []
+    st["transcript_lines"] = len(broadcast_hub.transcript()) if broadcast_hub else 0
     return JSONResponse(st)
+
+
+@app.get("/api/transcript")
+async def api_transcript(format: str = "json", lang: Optional[str] = None):
+    """Export the current meeting transcript as json / txt / srt."""
+    lines = broadcast_hub.transcript() if broadcast_hub else []
+    if format == "txt":
+        out = []
+        for ln in lines:
+            out.append(f"[{ln.get('start', '')}] {ln.get('original', '')}")
+            for code, txt in (ln.get("translations") or {}).items():
+                if txt:
+                    out.append(f"    {code}: {txt}")
+            out.append("")
+        return PlainTextResponse(
+            "\n".join(out),
+            headers={"Content-Disposition": "attachment; filename=transcript.txt"},
+        )
+    if format == "srt":
+        out = []
+        for i, ln in enumerate(lines, 1):
+            trs = ln.get("translations") or {}
+            text = (trs.get(lang) if lang else "") or ln.get("original", "")
+            start = _srt_timestamp(_parse_time_str(ln.get("start", "0:00:00")), "srt")
+            end = _srt_timestamp(_parse_time_str(ln.get("end", "0:00:00")), "srt")
+            out.append(f"{i}\n{start} --> {end}\n{text}\n")
+        return PlainTextResponse(
+            "\n".join(out),
+            headers={"Content-Disposition": f"attachment; filename=transcript.{lang or 'orig'}.srt"},
+        )
+    return JSONResponse(lines)
+
+
+@app.post("/api/transcript/reset")
+async def api_transcript_reset():
+    if broadcast_hub:
+        await broadcast_hub.reset()
+    return JSONResponse({"ok": True})
 
 
 # ---------------------------------------------------------------------------

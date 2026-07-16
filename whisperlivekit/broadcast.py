@@ -43,6 +43,7 @@ class BroadcastHub:
         self._viewers: set = set()
         self._history: List[Dict[str, Any]] = []
         self._history_limit = history_limit
+        self._transcript: Dict[str, Dict[str, Any]] = {}  # id -> final line (full record)
         self._lock = asyncio.Lock()
 
     async def add_viewer(self, ws) -> List[Dict[str, Any]]:
@@ -63,6 +64,9 @@ class BroadcastHub:
                 self._history.append(message)
                 if len(self._history) > self._history_limit:
                     self._history = self._history[-self._history_limit:]
+                # Accumulate the full meeting transcript (upsert by line id).
+                if message.get("type") == "line" and message.get("id") is not None:
+                    self._transcript[message["id"]] = message
             viewers = list(self._viewers)
         dead = []
         for ws in viewers:
@@ -74,6 +78,16 @@ class BroadcastHub:
             async with self._lock:
                 for ws in dead:
                     self._viewers.discard(ws)
+
+    def transcript(self) -> List[Dict[str, Any]]:
+        """Full ordered list of finalized lines for this session (for export)."""
+        return list(self._transcript.values())
+
+    async def reset(self) -> None:
+        """Clear the transcript and backlog -- start a fresh meeting record."""
+        async with self._lock:
+            self._transcript = {}
+            self._history = []
 
     @property
     def viewer_count(self) -> int:
