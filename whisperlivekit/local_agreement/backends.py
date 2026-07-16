@@ -1,6 +1,7 @@
 import io
 import logging
 import math
+import os
 import sys
 from typing import List
 
@@ -222,7 +223,11 @@ class OpenaiApiASR(ASRBase):
     def __init__(self, lan=None, temperature=0, logfile=sys.stderr):
         self.logfile = logfile
         self.transcribe_kargs = {}
-        self.modelname = "whisper-1"
+        # Model id for the OpenAI-compatible transcription endpoint. Overridable
+        # so an OpenAI-compatible cloud (e.g. Groq: OPENAI_BASE_URL=
+        # https://api.groq.com/openai/v1, OPENAI_ASR_MODEL=whisper-large-v3) can
+        # be used for fast, higher-quality ASR on weak local hardware.
+        self.modelname = os.environ.get("OPENAI_ASR_MODEL", "whisper-1")
         self.original_language = None if lan == "auto" else lan
         self.response_format = "verbose_json"
         self.temperature = temperature
