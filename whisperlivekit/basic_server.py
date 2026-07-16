@@ -19,6 +19,9 @@ logger.setLevel(logging.DEBUG)
 
 config = parse_args()
 transcription_engine = None
+broadcast_hub = None
+broadcast_engine = None
+capture_manager = None
 
 _API_TOKEN = getattr(config, "api_token", None) or os.environ.get("WLK_API_TOKEN") or None
 
@@ -38,8 +41,31 @@ def _bearer_token(request: Request) -> Optional[str]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global transcription_engine
+    global transcription_engine, broadcast_hub, broadcast_engine, capture_manager
     transcription_engine = TranscriptionEngine(config=config)
+
+    # Broadcast fan-out layer (spec.md §9 改造 2). Its own OpenRouter engine
+    # translates each line into every broadcast language, independent of the
+    # per-session --target-language pipeline.
+    from whisperlivekit.broadcast import BroadcastHub, parse_languages
+    broadcast_hub = BroadcastHub(parse_languages(config.broadcast_languages))
+    try:
+        from whisperlivekit.translation_openrouter import OpenRouterEngine
+        broadcast_engine = OpenRouterEngine(
+            model=config.openrouter_model,
+            base_url=config.openrouter_base_url,
+            source_language=config.lan,
+            context_text=config.openrouter_context,
+        )
+    except Exception as e:
+        broadcast_engine = None
+        logger.warning(
+            "Broadcast translation disabled (%s); /live viewers will see original text only.", e
+        )
+
+    # Host console can capture system audio in-process and drive /produce.
+    from whisperlivekit.capture import CaptureManager
+    capture_manager = CaptureManager(f"ws://127.0.0.1:{config.port}/produce")
     yield
 
 app = FastAPI(lifespan=lifespan)
@@ -53,6 +79,13 @@ app.add_middleware(
 
 @app.get("/")
 async def get():
+    from whisperlivekit.console_view import get_landing_html
+    return HTMLResponse(get_landing_html())
+
+
+@app.get("/mic")
+async def mic_demo():
+    """The original WhisperLiveKit mic demo (personal / self-view starting point)."""
     return HTMLResponse(get_inline_ui_html())
 
 
@@ -157,6 +190,206 @@ async def websocket_endpoint(websocket: WebSocket):
 
         await audio_processor.cleanup()
         logger.info("WebSocket endpoint cleaned up successfully.")
+
+
+# ---------------------------------------------------------------------------
+# Broadcast fan-out: /produce (1 audio source) -> /live (N viewers) + /view UI
+# ---------------------------------------------------------------------------
+
+@app.websocket("/produce")
+async def produce_endpoint(websocket: WebSocket):
+    """Producer: one audio source in; confirmed lines translated to all
+    broadcast languages and fanned out to /live viewers. Send audio exactly
+    like /asr (raw PCM with --pcm-input). Start the server WITHOUT
+    --target-language for broadcast so lines aren't translated twice."""
+    global transcription_engine
+    if not _token_ok(websocket.query_params.get("token")):
+        await websocket.close(code=4401, reason="invalid or missing API token")
+        return
+    audio_processor = AudioProcessor(transcription_engine=transcription_engine)
+    await websocket.accept()
+    try:
+        await websocket.send_json({"type": "config", "useAudioWorklet": bool(config.pcm_input)})
+    except Exception:
+        pass
+    results = await audio_processor.create_tasks()
+    import time as _time
+
+    # Two cooperating tasks over shared per-line state:
+    #   pump    -- reacts to ASR updates, publishing the growing original live.
+    #   flusher -- a wall-clock timer that translates a line once its text has
+    #              been idle ~1s, then publishes the final version. A timer (not
+    #              the ASR update cadence, which stops when nothing changes) makes
+    #              "line finished -> translate" reliable rather than racy.
+    line_state: dict = {}   # key -> dict(text, changed, det, start, end, tr_text, tr_map)
+    state_lock = asyncio.Lock()
+
+    async def pump():
+        try:
+            async for front in results:
+                d = front.to_dict()
+                lines = d.get("lines", [])
+                speech = [l for l in lines
+                          if l.get("speaker") != -2 and (l.get("text") or "").strip()]
+                async with state_lock:
+                    for ln in speech:
+                        text = (ln.get("text") or "").strip()
+                        key = f"{ln.get('start')}|{ln.get('speaker')}"
+                        st = line_state.get(key)
+                        if st is None:
+                            st = {"text": "", "changed": 0.0,
+                                  "last_tx": _time.monotonic(),
+                                  "det": ln.get("detected_language"),
+                                  "start": ln.get("start"), "end": ln.get("end"),
+                                  "tr_text": None, "tr_map": {}}
+                            line_state[key] = st
+                        if text != st["text"]:
+                            st["text"] = text
+                            st["changed"] = _time.monotonic()
+                            st["end"] = ln.get("end")
+                            await broadcast_hub.publish({
+                                "type": "line", "id": key, "original": text,
+                                "detected_language": st["det"],
+                                "start": st["start"], "end": st["end"],
+                                "translations": st["tr_map"] if st["tr_text"] == text else {},
+                            }, store=False)
+                buf = (d.get("buffer_transcription") or "").strip()
+                if buf:
+                    det = speech[-1].get("detected_language") if speech else None
+                    await broadcast_hub.publish(
+                        {"type": "preview", "original": buf, "detected_language": det}, store=False)
+        except Exception as e:
+            logger.warning("Producer pump ended: %s", e)
+
+    async def flusher():
+        try:
+            while True:
+                await asyncio.sleep(0.7)
+                now = _time.monotonic()
+                async with state_lock:
+                    # Translate a line when it goes idle ~1s, OR (for continuous
+                    # speech that never pauses) at least every ~4s so a long
+                    # non-stop line still keeps producing translation.
+                    todo = [(k, st["text"], st) for k, st in line_state.items()
+                            if st["text"] and st["tr_text"] != st["text"]
+                            and (now - st["changed"] >= 1.0 or now - st["last_tx"] >= 4.0)]
+                for key, text, st in todo:
+                    translations = {}
+                    if broadcast_engine is not None:
+                        try:
+                            translations = await asyncio.to_thread(
+                                broadcast_engine.translate, text, broadcast_hub.languages)
+                        except Exception as e:
+                            logger.warning("Broadcast translation failed: %s", e)
+                    async with state_lock:
+                        st["tr_map"] = translations
+                        st["tr_text"] = text
+                        st["last_tx"] = now
+                    await broadcast_hub.publish({
+                        "type": "line", "id": key, "original": text,
+                        "detected_language": st["det"],
+                        "start": st["start"], "end": st["end"],
+                        "translations": translations,
+                    }, store=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Producer flusher ended: %s", e)
+
+    pump_task = asyncio.create_task(pump())
+    flush_task = asyncio.create_task(flusher())
+    try:
+        while True:
+            message = await websocket.receive_bytes()
+            await audio_processor.process_audio(message)
+    except KeyError as e:
+        if 'bytes' not in str(e):
+            logger.error(f"Unexpected KeyError in produce_endpoint: {e}", exc_info=True)
+    except WebSocketDisconnect:
+        logger.info("Producer disconnected.")
+    finally:
+        for t in (pump_task, flush_task):
+            if not t.done():
+                t.cancel()
+        for t in (pump_task, flush_task):
+            try:
+                await t
+            except Exception:
+                pass
+        await audio_processor.cleanup()
+
+
+@app.websocket("/live")
+async def live_endpoint(websocket: WebSocket):
+    """Viewer: read-only translated-subtitle stream. Language is chosen in the
+    browser (every line carries all languages)."""
+    if not _token_ok(websocket.query_params.get("token")):
+        await websocket.close(code=4401, reason="invalid or missing API token")
+        return
+    await websocket.accept()
+    backlog = await broadcast_hub.add_viewer(websocket)
+    try:
+        for msg in backlog:
+            await websocket.send_json(msg)
+        while True:
+            await websocket.receive_text()  # viewers send nothing; this detects disconnect
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.info("Viewer connection closed: %s", e)
+    finally:
+        await broadcast_hub.remove_viewer(websocket)
+
+
+@app.get("/view")
+async def view_page():
+    """Serve the viewer subtitle page (language dropdown + live subtitles)."""
+    from whisperlivekit.broadcast_view import get_broadcast_view_html
+    langs = broadcast_hub.languages if broadcast_hub else []
+    return HTMLResponse(get_broadcast_view_html(langs))
+
+
+# ---------------------------------------------------------------------------
+# Host console: /console (control UI) + /api/* (devices, capture start/stop, status)
+# ---------------------------------------------------------------------------
+
+@app.get("/console")
+async def console_page():
+    """Host control panel: start/stop capture, pick source, watch status."""
+    from whisperlivekit.console_view import get_console_html
+    return HTMLResponse(get_console_html())
+
+
+@app.get("/api/devices")
+async def api_devices():
+    from whisperlivekit.capture import list_loopback_devices
+    try:
+        return JSONResponse(list_loopback_devices())
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@app.post("/api/capture/start")
+async def api_capture_start(device: Optional[str] = None):
+    if capture_manager is None:
+        return JSONResponse({"error": "capture manager not ready"}, status_code=503)
+    idx = int(device) if device not in (None, "") else None
+    return JSONResponse(capture_manager.start(idx))
+
+
+@app.post("/api/capture/stop")
+async def api_capture_stop():
+    if capture_manager is None:
+        return JSONResponse({"error": "capture manager not ready"}, status_code=503)
+    return JSONResponse(capture_manager.stop())
+
+
+@app.get("/api/status")
+async def api_status():
+    st = capture_manager.status() if capture_manager else {"capturing": False}
+    st["viewers"] = broadcast_hub.viewer_count if broadcast_hub else 0
+    st["languages"] = broadcast_hub.languages if broadcast_hub else []
+    return JSONResponse(st)
 
 
 # ---------------------------------------------------------------------------

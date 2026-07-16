@@ -1,0 +1,210 @@
+"""Self-contained viewer page for the broadcast hub (spec.md §6 前端).
+
+A single dark-themed page with a live, auto-scrolling subtitle feed. It connects
+read-only to ``/live`` and renders each line. Design notes:
+
+- **No flicker**: each line is a persistent DOM node, updated in place (text
+  only). Only genuinely new lines get created (and animate once). We never
+  rebuild the whole feed, which is what caused the flashing.
+- **Language modes**: pick one language, or "全部 / All" to show every language
+  stacked at once -- for screen-sharing to a mixed-language meeting.
+- Every line carries all languages, so switching is instant and client-side.
+"""
+from __future__ import annotations
+
+import json
+from typing import List
+
+LANGUAGE_LABELS = {
+    "zh-TW": "繁體中文",
+    "zh-Hant": "繁體中文",
+    "zh-CN": "简体中文",
+    "ja": "日本語",
+    "en": "English",
+    "ko": "한국어",
+    "fr": "Français",
+    "de": "Deutsch",
+    "es": "Español",
+}
+
+
+def _label(code: str) -> str:
+    return LANGUAGE_LABELS.get(code, code)
+
+
+def get_broadcast_view_html(languages: List[str]) -> str:
+    opts = "".join(f'<option value="{c}">{_label(c)}</option>' for c in languages)
+    opts += '<option value="__all__">全部 / All</option>'
+    pairs = [{"code": c, "label": _label(c)} for c in languages]
+    return (
+        _TEMPLATE
+        .replace("__OPTIONS__", opts)
+        .replace("__LANGS__", json.dumps(pairs, ensure_ascii=False))
+    )
+
+
+_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Live subtitles</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0d10; --fg:#f4f6fb; --dim:#8b95a5;
+          --card:#12161c; --line:#1c222b; --accent:#4f9dff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--fg);
+    font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans CJK TC",
+                 "Microsoft JhengHei", sans-serif;
+    display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 14px; padding: 12px 22px;
+    border-bottom: 1px solid var(--line); background: #0e1116; flex: 0 0 auto; }
+  header .title { font-weight: 700; letter-spacing: .06em; opacity: .85; }
+  #status { font-size: 13px; color: var(--dim); }
+  #status.live { color: #34d399; }
+  .spacer { flex: 1; }
+  header label { color: var(--dim); font-size: 13px; }
+  select { background: #161b22; color: var(--fg); border: 1px solid #30363d;
+    border-radius: 9px; padding: 8px 12px; font-size: 15px; }
+  #feed { flex: 1; overflow-y: auto; padding: 26px 6vw 42vh; scroll-behavior: smooth; }
+  .line { padding: 10px 0 16px; border-bottom: 1px solid transparent; }
+  .line.enter { animation: rise .28s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
+  /* single-language mode */
+  .tr { font-size: calc(clamp(26px, 3.6vw, 46px) * var(--fs, 1)); line-height: 1.28; font-weight: 650; }
+  /* all-languages mode */
+  .langs { display: none; }
+  .lrow { display: flex; gap: 12px; align-items: baseline; margin: 2px 0; }
+  .llabel { flex: 0 0 5.5em; text-align: right; color: var(--accent); opacity: .8;
+    font-size: 14px; font-weight: 600; padding-top: .35em; }
+  .ltext { flex: 1; font-size: calc(clamp(20px, 2.4vw, 32px) * var(--fs, 1)); line-height: 1.3; font-weight: 550; }
+  .tr.pending, .ltext.pending { color: var(--dim); font-style: italic; }
+  .orig { font-size: clamp(13px, 1.25vw, 17px); color: var(--dim); margin-top: 6px; }
+  body.no-orig .orig { display: none; }
+  body[data-mode="all"] .tr { display: none; }
+  body[data-mode="all"] .langs { display: block; }
+  #preview { color: var(--dim); font-style: italic; opacity: .75; padding-top: 10px; }
+  #preview:empty { display: none; }
+  #preview .plabel { color: var(--accent); opacity: .6; font-size: 12px; margin-right: 8px;
+    text-transform: uppercase; font-style: normal; }
+  .empty { color: var(--dim); font-size: 18px; padding: 46px 0; }
+</style>
+</head>
+<body data-mode="single" data-lang="">
+  <header>
+    <span class="title">LIVE 字幕</span>
+    <span id="status">connecting…</span>
+    <span class="spacer"></span>
+    <label for="lang">顯示</label>
+    <select id="lang">__OPTIONS__</select>
+  </header>
+  <main id="feed"><div class="empty" id="empty">等待字幕… (Waiting for audio)</div></main>
+<script>
+const LANGS = __LANGS__;
+const feed = document.getElementById("feed");
+const statusEl = document.getElementById("status");
+const langSel = document.getElementById("lang");
+const emptyEl = document.getElementById("empty");
+
+const order = [];               // line ids in arrival order
+const data = new Map();         // id -> last message
+const els = new Map();          // id -> line element
+let previewEl = null;
+
+// URL params for big-screen / projection presets (ui-ux-spec §3.3):
+//   ?lang=zh-TW  ?mode=all  ?showOriginal=0  ?fontScale=1.4
+const params = new URLSearchParams(location.search);
+if (params.get("mode") === "all") { document.body.dataset.mode = "all"; langSel.value = "__all__"; }
+else if (params.get("lang")) { document.body.dataset.lang = params.get("lang"); langSel.value = params.get("lang"); }
+else if (LANGS.length) { document.body.dataset.lang = LANGS[0].code; langSel.value = LANGS[0].code; }
+if (params.get("showOriginal") === "0") document.body.classList.add("no-orig");
+const _fs = parseFloat(params.get("fontScale"));
+if (_fs > 0) document.body.style.setProperty("--fs", _fs);
+
+langSel.addEventListener("change", () => {
+  if (langSel.value === "__all__") document.body.dataset.mode = "all";
+  else { document.body.dataset.mode = "single"; document.body.dataset.lang = langSel.value; }
+  for (const id of order) renderLine(id);   // in-place, no rebuild
+});
+
+function makeLineEl(id) {
+  const div = document.createElement("div");
+  div.className = "line enter";
+  const tr = document.createElement("div"); tr.className = "tr";
+  const langs = document.createElement("div"); langs.className = "langs";
+  for (const L of LANGS) {
+    const row = document.createElement("div"); row.className = "lrow"; row.dataset.lang = L.code;
+    const lab = document.createElement("span"); lab.className = "llabel"; lab.textContent = L.label;
+    const txt = document.createElement("span"); txt.className = "ltext";
+    row.appendChild(lab); row.appendChild(txt); langs.appendChild(row);
+  }
+  const orig = document.createElement("div"); orig.className = "orig";
+  div.appendChild(tr); div.appendChild(langs); div.appendChild(orig);
+  div.addEventListener("animationend", () => div.classList.remove("enter"), { once: true });
+  return div;
+}
+
+function renderLine(id) {
+  const el = els.get(id), msg = data.get(id);
+  if (!el || !msg) return;
+  const trs = msg.translations || {};
+  const src = msg.detected_language;   // source language: its own row == the original
+  const lang = document.body.dataset.lang;
+  // single-language view
+  const single = el.querySelector(".tr");
+  const trS = (trs[lang] || "").trim();
+  if (trS) { single.textContent = trS; single.classList.remove("pending"); }
+  else if (lang === src && msg.original) { single.textContent = msg.original; single.classList.remove("pending"); }
+  else { single.textContent = "…"; single.classList.add("pending"); }  // pending: never show the source text in another language's slot
+  // all-languages view
+  for (const row of el.querySelectorAll(".lrow")) {
+    const L = row.dataset.lang, span = row.querySelector(".ltext");
+    const t = (trs[L] || "").trim();
+    if (t) { span.textContent = t; span.classList.remove("pending"); }
+    else if (L === src && msg.original) { span.textContent = msg.original; span.classList.remove("pending"); }
+    else { span.textContent = "…"; span.classList.add("pending"); }
+  }
+  el.querySelector(".orig").textContent = msg.original || "";
+}
+
+function upsertLine(msg) {
+  if (emptyEl) { emptyEl.remove(); }
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160;
+  if (!els.has(msg.id)) {
+    const el = makeLineEl(msg.id);
+    els.set(msg.id, el); order.push(msg.id);
+    if (previewEl) feed.insertBefore(el, previewEl); else feed.appendChild(el);
+  }
+  data.set(msg.id, msg);
+  renderLine(msg.id);
+  if (atBottom) feed.scrollTop = feed.scrollHeight;
+}
+
+function setPreview(msg) {
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160;
+  if (!previewEl) { previewEl = document.createElement("div"); previewEl.id = "preview"; feed.appendChild(previewEl); }
+  const text = (msg.original || "").trim();
+  if (!text) { previewEl.textContent = ""; return; }
+  previewEl.innerHTML = '<span class="plabel">' + (msg.detected_language || "…") + '</span>';
+  previewEl.appendChild(document.createTextNode(text));
+  if (atBottom) feed.scrollTop = feed.scrollHeight;
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/live`);
+  ws.onopen = () => { statusEl.textContent = "● live"; statusEl.className = "live"; };
+  ws.onclose = () => { statusEl.textContent = "reconnecting…"; statusEl.className = ""; setTimeout(connect, 1500); };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === "line") upsertLine(msg);
+    else if (msg.type === "preview") setPreview(msg);
+  };
+}
+connect();
+</script>
+</body>
+</html>
+"""
