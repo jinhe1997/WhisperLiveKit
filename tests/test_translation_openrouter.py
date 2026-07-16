@@ -126,6 +126,27 @@ def test_build_messages_requests_exact_keys():
     assert messages[1] == {"role": "user", "content": "hello"}
 
 
+def test_build_messages_includes_glossary_and_history():
+    messages = build_messages(
+        "the gobo is stuck", ["zh-TW"],
+        history=["Let's check the lighting.", "The rig looks fine."],
+        glossary={"gobo": {"zh-TW": "圖案片"}},
+    )
+    sys = messages[0]["content"]
+    assert "gobo" in sys and "圖案片" in sys           # glossary term enforced
+    assert "The rig looks fine." in sys                  # preceding context included
+    assert messages[1]["content"] == "the gobo is stuck"
+
+
+def test_load_glossary(tmp_path):
+    from whisperlivekit.translation_openrouter import load_glossary
+    p = tmp_path / "g.json"
+    p.write_text(json.dumps({"gobo": "圖案片"}), encoding="utf-8")
+    assert load_glossary(str(p)) == {"gobo": "圖案片"}
+    assert load_glossary("") == {}
+    assert load_glossary(str(tmp_path / "missing.json")) == {}
+
+
 # ---------------------------------------------------------------------------
 # Accumulate-sentence -> translate contract
 # ---------------------------------------------------------------------------

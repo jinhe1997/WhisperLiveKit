@@ -45,6 +45,10 @@ class WhisperLiveKitConfig:
     openrouter_model: str = "openai/gpt-4o-mini"
     openrouter_base_url: str = "https://openrouter.ai/api/v1/chat/completions"
     openrouter_context: str = ""
+    # Terminology glossary (JSON file path) + how many preceding lines to send as
+    # translation context, for coherence and consistent terminology.
+    glossary: str = ""
+    openrouter_context_lines: int = 3
     # Broadcast fan-out (spec.md §9 改造 2): languages every viewer can choose
     # from. The /produce -> /live hub translates each line into all of these.
     broadcast_languages: str = "zh-TW,ja,en"

@@ -118,10 +118,47 @@ def extract_json_object(raw: str) -> Dict[str, Any]:
         return {}
 
 
-def build_messages(text: str, target_langs: List[str], context_text: str = "") -> List[Dict[str, str]]:
-    """Build the chat messages requesting a JSON {lang: translation} map."""
+def load_glossary(path: Optional[str]) -> Dict[str, Any]:
+    """Load a terminology glossary from a JSON file. Format:
+    ``{"term": "translation"}`` or ``{"term": {"zh-TW": "...", "ja": "..."}}``."""
+    if not path:
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as e:
+        logger.warning("Could not load glossary %r: %s", path, e)
+        return {}
+
+
+def build_messages(text: str, target_langs: List[str], context_text: str = "",
+                   history: Optional[List[str]] = None,
+                   glossary: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
+    """Build the chat messages requesting a JSON {lang: translation} map.
+
+    ``history`` = recent preceding source lines (context, not re-translated).
+    ``glossary`` = {term: translation | {lang: translation}} enforced terms.
+    """
     key_lines = "\n".join(f'  "{code}": {_language_name(code)}' for code in target_langs)
-    context_block = f"\nDomain context (proper nouns, glossary): {context_text}\n" if context_text else ""
+    extra = []
+    if glossary:
+        gl = []
+        for term, val in glossary.items():
+            if isinstance(val, dict):
+                gl.append(f'  "{term}" -> ' + ", ".join(f"{l}: {t}" for l, t in val.items()))
+            else:
+                gl.append(f'  "{term}" -> {val}')
+        extra.append("Terminology glossary -- ALWAYS translate these terms exactly as specified:\n"
+                     + "\n".join(gl))
+    if context_text:
+        extra.append(f"Domain context: {context_text}")
+    if history:
+        prev = "\n".join(f"  - {h}" for h in history if h)
+        if prev:
+            extra.append("Preceding lines already shown (context only -- do NOT translate or repeat "
+                         "them; use them to keep pronouns, terminology and tone consistent):\n" + prev)
+    context_block = ("\n\n" + "\n\n".join(extra) + "\n") if extra else ""
     system = (
         "You are a professional real-time meeting subtitle translator. "
         "Translate the user's text faithfully, concisely and naturally into the "
@@ -163,6 +200,7 @@ class OpenRouterEngine:
         base_url: Optional[str] = None,
         source_language: str = "auto",
         context_text: str = "",
+        glossary: Optional[Dict[str, Any]] = None,
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         referer: Optional[str] = None,
@@ -178,6 +216,7 @@ class OpenRouterEngine:
         self.base_url = base_url or DEFAULT_BASE_URL
         self.source_language = source_language
         self.context_text = context_text or ""
+        self.glossary = glossary or {}
         self.timeout = timeout
         self.max_retries = max_retries
         self.referer = referer or os.environ.get("OPENROUTER_REFERER")
@@ -186,18 +225,20 @@ class OpenRouterEngine:
     def new_session(self, target_language: str) -> "OpenRouterTranslationClient":
         return OpenRouterTranslationClient(self, target_language)
 
-    def translate(self, text: str, target_langs: List[str]) -> Dict[str, str]:
+    def translate(self, text: str, target_langs: List[str],
+                  history: Optional[List[str]] = None) -> Dict[str, str]:
         """Translate ``text`` into each of ``target_langs``.
 
-        Returns a ``{lang: translation}`` map. On any failure returns ``{}`` so
-        the caller degrades to "original only" instead of crashing the session.
+        ``history`` = recent preceding source lines passed as context for
+        coherence. Returns a ``{lang: translation}`` map. On any failure returns
+        ``{}`` so the caller degrades to "original only" instead of crashing.
         """
         text = (text or "").strip()
         if not text or not target_langs:
             return {}
         body = json.dumps({
             "model": self.model,
-            "messages": build_messages(text, target_langs, self.context_text),
+            "messages": build_messages(text, target_langs, self.context_text, history, self.glossary),
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
         }).encode("utf-8")

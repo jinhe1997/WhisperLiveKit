@@ -275,12 +275,13 @@ class TranscriptionEngine:
                     context_text=config.alignatt_context,
                 )
             elif translation_backend == "openrouter":
-                from whisperlivekit.translation_openrouter import OpenRouterEngine
+                from whisperlivekit.translation_openrouter import OpenRouterEngine, load_glossary
                 self.translation_model = OpenRouterEngine(
                     model=config.openrouter_model,
                     base_url=config.openrouter_base_url,
                     source_language=config.lan,
                     context_text=config.openrouter_context,
+                    glossary=load_glossary(getattr(config, "glossary", "")),
                 )
             else:
                 if config.backend in {"qwen3-vllm", "qwen3-vllm-metal", "qwen3-streaming"}:

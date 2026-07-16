@@ -851,6 +851,22 @@ def parse_args():
         "translates every line into, so each viewer can pick one client-side. "
         "Uses the OpenRouter engine; needs OPENROUTER_API_KEY.",
     )
+    translation_group.add_argument(
+        "--glossary",
+        type=str,
+        default="",
+        help='Path to a JSON terminology glossary: {"term": "translation"} or '
+        '{"term": {"zh-TW": "...", "ja": "..."}}. Enforced in the translation prompt '
+        "for consistent domain terms.",
+    )
+    translation_group.add_argument(
+        "--openrouter-context-lines",
+        type=int,
+        default=3,
+        dest="openrouter_context_lines",
+        help="How many preceding lines to pass as context to the OpenRouter "
+        "translator for coherence (0 disables).",
+    )
 
     args = parser.parse_args()
     args.transcription = not args.no_transcription

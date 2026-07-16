@@ -50,12 +50,13 @@ async def lifespan(app: FastAPI):
     from whisperlivekit.broadcast import BroadcastHub, parse_languages
     broadcast_hub = BroadcastHub(parse_languages(config.broadcast_languages))
     try:
-        from whisperlivekit.translation_openrouter import OpenRouterEngine
+        from whisperlivekit.translation_openrouter import OpenRouterEngine, load_glossary
         broadcast_engine = OpenRouterEngine(
             model=config.openrouter_model,
             base_url=config.openrouter_base_url,
             source_language=config.lan,
             context_text=config.openrouter_context,
+            glossary=load_glossary(getattr(config, "glossary", "")),
         )
     except Exception as e:
         broadcast_engine = None
@@ -262,6 +263,9 @@ async def produce_endpoint(websocket: WebSocket):
             logger.warning("Producer pump ended: %s", e)
 
     async def flusher():
+        ctx_text: dict = {}   # line id -> latest original, kept as recent context
+        ctx_order: list = []  # ids in finalize order
+        n_ctx = int(getattr(config, "openrouter_context_lines", 3) or 0)
         try:
             while True:
                 await asyncio.sleep(0.7)
@@ -276,15 +280,23 @@ async def produce_endpoint(websocket: WebSocket):
                 for key, text, st in todo:
                     translations = {}
                     if broadcast_engine is not None:
+                        hist = [ctx_text[i] for i in ctx_order[-n_ctx:] if i != key] if n_ctx else None
                         try:
                             translations = await asyncio.to_thread(
-                                broadcast_engine.translate, text, broadcast_hub.languages)
+                                broadcast_engine.translate, text, broadcast_hub.languages, hist)
                         except Exception as e:
                             logger.warning("Broadcast translation failed: %s", e)
                     async with state_lock:
                         st["tr_map"] = translations
                         st["tr_text"] = text
                         st["last_tx"] = now
+                    ctx_text[key] = text  # remember as context for later lines
+                    if key not in ctx_order:
+                        ctx_order.append(key)
+                    if len(ctx_order) > 40:
+                        for d in ctx_order[:-40]:
+                            ctx_text.pop(d, None)
+                        ctx_order = ctx_order[-40:]
                     await broadcast_hub.publish({
                         "type": "line", "id": key, "original": text,
                         "detected_language": st["det"],
