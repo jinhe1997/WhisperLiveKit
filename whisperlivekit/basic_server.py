@@ -7,7 +7,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from whisperlivekit import AudioProcessor, TranscriptionEngine, get_inline_ui_html, parse_args
 from whisperlivekit.config import parse_cors_origins
@@ -413,7 +413,32 @@ async def api_status():
     st["viewers"] = broadcast_hub.viewer_count if broadcast_hub else 0
     st["languages"] = broadcast_hub.languages if broadcast_hub else []
     st["transcript_lines"] = len(broadcast_hub.transcript()) if broadcast_hub else 0
+    st["view_url"] = f"http://{_lan_ip()}:{config.port}/view"
     return JSONResponse(st)
+
+
+def _lan_ip() -> str:
+    """Best-effort LAN IP so phones can reach the viewer page (not localhost)."""
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))  # no packet is actually sent
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+@app.get("/api/qr")
+async def api_qr(data: str = ""):
+    """Return a QR code (SVG) for the given data (e.g. the viewer URL)."""
+    import io
+    import segno
+    buf = io.BytesIO()
+    segno.make(data or "http://localhost", error="m").save(
+        buf, kind="svg", scale=4, dark="#0b0d10", light="#ffffff", border=2)
+    return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
 
 @app.get("/api/transcript")

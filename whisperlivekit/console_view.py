@@ -42,6 +42,10 @@ _LANDING = r"""<!DOCTYPE html>
   <h1>即時會議翻譯字幕</h1>
   <div class="lead">Real-time meeting translation subtitles</div>
   <div class="cards">
+    <a class="c" href="/view?capture=1&showOriginal=1">
+      <div class="i">🙋</div><h2>個人使用</h2>
+      <p>聽不懂?開了就看——自動擷取這台的系統聲音,選一個語言即時顯示字幕。</p>
+    </a>
     <a class="c" href="/console">
       <div class="i">🎛️</div><h2>主持分享</h2>
       <p>擷取會議聲音 → 翻譯 → 廣播給參會者。開始/停止、選音源、看狀態都在網頁上。</p>
@@ -131,11 +135,17 @@ _TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="card">
       <h2>分享 Share</h2>
-      <div class="row">
-        <a class="link" id="viewlink" href="/view" target="_blank">開啟觀看頁 /view</a>
-        <a class="link" id="alllink" href="/view" target="_blank">大螢幕(多語同框)</a>
+      <div class="row" style="align-items:flex-start; gap:20px">
+        <img id="qr" width="150" height="150" alt="QR" style="background:#fff;border-radius:8px;padding:4px" />
+        <div style="flex:1">
+          <div class="hint" style="margin:0 0 6px">手機掃碼開觀看頁,各自選語言:</div>
+          <div id="viewurl" style="font-size:15px;margin-bottom:14px;word-break:break-all">—</div>
+          <div class="row">
+            <a class="link" href="/view" target="_blank">開啟觀看頁</a>
+            <a class="link" href="/view?mode=all&layout=columns&showOriginal=0&fontScale=1.3" target="_blank">大螢幕 (三語同框)</a>
+          </div>
+        </div>
       </div>
-      <div class="hint" style="margin-top:10px">參會者開這個網址、右上角各自選語言;大螢幕選「全部」可三語同框投影。</div>
     </div>
     <div class="card">
       <h2>會議紀錄 Transcript</h2>
@@ -209,6 +219,11 @@ async function poll() {
     $("start").disabled = s.capturing;
     $("stop").disabled = !s.capturing;
     if ($("tcount")) $("tcount").textContent = s.transcript_lines ?? 0;
+    if (s.view_url && $("viewurl")) {
+      $("viewurl").textContent = s.view_url;
+      const q = "/api/qr?data=" + encodeURIComponent(s.view_url);
+      if ($("qr").getAttribute("src") !== q) $("qr").setAttribute("src", q);
+    }
   } catch (e) {}
 }
 setInterval(poll, 500); poll();

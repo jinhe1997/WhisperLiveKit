@@ -68,6 +68,7 @@ capture = [
     'PyAudioWPatch>=0.2.12; sys_platform == "win32"',
     'proc-tap>=1.0.3; sys_platform == "win32"',
     "psutil>=5.9",
+    "segno>=1.5",  # QR codes for the mobile share page
 ]
 cpu = ["torch>=2.0.0", "torchaudio>=2.0.0"]
 cu129 = [

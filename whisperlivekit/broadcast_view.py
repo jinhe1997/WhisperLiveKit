@@ -84,6 +84,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
   body.no-orig .orig { display: none; }
   body[data-mode="all"] .tr { display: none; }
   body[data-mode="all"] .langs { display: block; }
+  /* ?layout=columns : show the languages side by side (projection split-screen) */
+  body[data-layout="columns"][data-mode="all"] .langs { display: flex; gap: clamp(16px, 3vw, 40px); }
+  body[data-layout="columns"] .lrow { flex-direction: column; align-items: stretch; flex: 1; gap: 3px; }
+  body[data-layout="columns"] .llabel { text-align: left; flex: none; padding-top: 0; }
   #preview { color: var(--dim); font-style: italic; opacity: .75; padding-top: 10px; }
   #preview:empty { display: none; }
   #preview .plabel { color: var(--accent); opacity: .6; font-size: 12px; margin-right: 8px;
@@ -119,6 +123,12 @@ if (params.get("mode") === "all") { document.body.dataset.mode = "all"; langSel.
 else if (params.get("lang")) { document.body.dataset.lang = params.get("lang"); langSel.value = params.get("lang"); }
 else if (LANGS.length) { document.body.dataset.lang = LANGS[0].code; langSel.value = LANGS[0].code; }
 if (params.get("showOriginal") === "0") document.body.classList.add("no-orig");
+if (params.get("layout")) document.body.dataset.layout = params.get("layout");
+// personal mode: ?capture=1 auto-starts system capture on this machine (open & watch)
+if (params.get("capture") === "1") {
+  fetch("/api/capture/start", {method:"POST"}).catch(() => {});
+  window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api/capture/stop"); } catch (e) {} });
+}
 const _fs = parseFloat(params.get("fontScale"));
 if (_fs > 0) document.body.style.setProperty("--fs", _fs);
 
