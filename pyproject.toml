@@ -63,6 +63,12 @@ qwen3-streaming = [
     "qwen3-asr-causal[streaming]>=0.1.0",
 ]
 listen = ["sounddevice>=0.4.6"]
+# Windows host-console audio capture: system loopback + per-process (Zoom-only).
+capture = [
+    'PyAudioWPatch>=0.2.12; sys_platform == "win32"',
+    'proc-tap>=1.0.3; sys_platform == "win32"',
+    "psutil>=5.9",
+]
 cpu = ["torch>=2.0.0", "torchaudio>=2.0.0"]
 cu129 = [
     "torch>=2.0.0",

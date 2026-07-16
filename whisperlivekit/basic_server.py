@@ -369,12 +369,23 @@ async def api_devices():
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+@app.get("/api/processes")
+async def api_processes():
+    """List running processes so the host can capture just one (process mode)."""
+    from whisperlivekit.capture import list_audio_processes
+    try:
+        return JSONResponse(list_audio_processes())
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
 @app.post("/api/capture/start")
-async def api_capture_start(device: Optional[str] = None):
+async def api_capture_start(device: Optional[str] = None, mode: str = "system", pid: Optional[str] = None):
     if capture_manager is None:
         return JSONResponse({"error": "capture manager not ready"}, status_code=503)
     idx = int(device) if device not in (None, "") else None
-    return JSONResponse(capture_manager.start(idx))
+    pid_i = int(pid) if pid not in (None, "") else None
+    return JSONResponse(capture_manager.start(idx, mode=mode, pid=pid_i))
 
 
 @app.post("/api/capture/stop")

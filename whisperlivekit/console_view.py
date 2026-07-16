@@ -96,6 +96,8 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #feed .ln { padding:7px 0; border-bottom:1px solid var(--line); }
   #feed .o { color:var(--dim); font-size:13px; }
   .hint { color:var(--dim); font-size:13px; }
+  .modelab { font-size:14px; cursor:pointer; margin-right:14px; }
+  .modelab input { vertical-align:middle; margin-right:5px; }
 </style>
 </head>
 <body>
@@ -103,14 +105,19 @@ _TEMPLATE = r"""<!DOCTYPE html>
   <main>
     <div class="card">
       <h2>音訊來源 Audio source</h2>
+      <div class="row" style="margin-bottom:12px">
+        <label class="modelab"><input type="radio" name="mode" value="system" checked> 整個系統 System</label>
+        <label class="modelab"><input type="radio" name="mode" value="process"> 指定程式 Process(只抓一個,如 Zoom)</label>
+      </div>
       <div class="row">
         <select id="dev"></select>
-        <button id="refresh" title="重新整理裝置">↻</button>
+        <select id="proc" style="display:none"></select>
+        <button id="refresh" title="重新整理清單">↻</button>
         <button id="start">▶ 開始</button>
         <button id="stop" disabled>■ 停止</button>
       </div>
       <div class="meter"><div id="bar"></div></div>
-      <div class="hint" style="margin-top:8px">先播放會議聲音,音量條有動 = 收到音訊(靜音時錄不到)。</div>
+      <div class="hint" style="margin-top:8px">先播放會議聲音,音量條有動 = 收到音訊(靜音時錄不到)。「指定程式」只抓該程式(含子程序)的聲音,不混系統雜音。</div>
       <div class="err" id="err"></div>
     </div>
     <div class="card">
@@ -137,24 +144,42 @@ _TEMPLATE = r"""<!DOCTYPE html>
   </main>
 <script>
 const $ = (id) => document.getElementById(id);
+function mode() { return document.querySelector('input[name=mode]:checked').value; }
 async function loadDevices() {
   try {
     const devs = await (await fetch("/api/devices")).json();
-    $("dev").innerHTML = devs.map(d =>
+    $("dev").innerHTML = (Array.isArray(devs) ? devs : []).map(d =>
       `<option value="${d.index}"${d.default ? " selected" : ""}>${d.name} [${d.rate}Hz]</option>`).join("")
       || '<option value="">(找不到 loopback 裝置)</option>';
   } catch (e) { $("err").textContent = "讀取裝置失敗: " + e; }
 }
+async function loadProcesses() {
+  try {
+    const ps = await (await fetch("/api/processes")).json();
+    $("proc").innerHTML = (Array.isArray(ps) ? ps : []).map(p =>
+      `<option value="${p.pid}">${p.name} — pid ${p.pid} (${p.memory_mb}MB)</option>`).join("")
+      || '<option value="">(需安裝 psutil / proc-tap)</option>';
+  } catch (e) { $("err").textContent = "讀取程式清單失敗: " + e; }
+}
+function applyMode() {
+  const m = mode();
+  $("dev").style.display = m === "system" ? "" : "none";
+  $("proc").style.display = m === "process" ? "" : "none";
+  if (m === "process") loadProcesses(); else loadDevices();
+}
+document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener("change", applyMode));
 async function start() {
-  const dev = $("dev").value;
   $("err").textContent = "";
-  try { await fetch(`/api/capture/start?device=${encodeURIComponent(dev)}`, {method:"POST"}); }
+  const qs = mode() === "process"
+    ? `mode=process&pid=${encodeURIComponent($("proc").value)}`
+    : `mode=system&device=${encodeURIComponent($("dev").value)}`;
+  try { await fetch(`/api/capture/start?${qs}`, {method:"POST"}); }
   catch (e) { $("err").textContent = "啟動失敗: " + e; }
 }
 async function stop() {
   try { await fetch("/api/capture/stop", {method:"POST"}); } catch (e) {}
 }
-$("refresh").onclick = loadDevices;
+$("refresh").onclick = applyMode;
 $("start").onclick = start;
 $("stop").onclick = stop;
 
@@ -194,7 +219,7 @@ function connectLive() {
   ws.onerror = () => ws.close();
 }
 connectLive();
-loadDevices();
+applyMode();
 </script>
 </body>
 </html>
