@@ -102,6 +102,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
   .hint { color:var(--dim); font-size:13px; }
   .modelab { font-size:14px; cursor:pointer; margin-right:14px; }
   .modelab input { vertical-align:middle; margin-right:5px; }
+  .tin { background:#161b22; color:var(--fg); border:1px solid #30363d; border-radius:8px;
+    padding:7px 10px; font-size:14px; font-family:inherit; width:100%; }
+  textarea.tin { resize:vertical; }
 </style>
 </head>
 <body>
@@ -123,6 +126,23 @@ _TEMPLATE = r"""<!DOCTYPE html>
       <div class="meter"><div id="bar"></div></div>
       <div class="hint" style="margin-top:8px">先播放會議聲音,音量條有動 = 收到音訊(靜音時錄不到)。「指定程式」只抓該程式(含子程序)的聲音,不混系統雜音。</div>
       <div class="err" id="err"></div>
+    </div>
+    <div class="card">
+      <h2>翻譯設定 Translation</h2>
+      <div style="display:grid;grid-template-columns:120px 1fr;gap:8px 12px;align-items:center;font-size:14px">
+        <span style="color:var(--dim)">模型 Model</span><input id="tmodel" class="tin">
+        <span style="color:var(--dim)">API Key</span><input id="tkey" class="tin" type="password" placeholder="(留空 = 不變更)">
+        <span style="color:var(--dim)">Base URL</span><input id="tbase" class="tin">
+        <span style="color:var(--dim)">上下文句數</span><input id="tctx" class="tin" type="number" min="0" max="10" style="width:90px">
+        <span style="color:var(--dim)">廣播語言</span><input id="tlangs" class="tin" placeholder="zh-TW,ja,en">
+        <span style="color:var(--dim);align-self:start;padding-top:6px">術語庫 JSON</span>
+        <textarea id="tgloss" class="tin" rows="3" placeholder='{ "gobo": {"zh-TW":"圖案片"} }'></textarea>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label class="chk" style="color:var(--fg)"><input type="checkbox" id="tconf"> 機密模式(禁公開端點)</label>
+        <button id="tsave" style="background:var(--accent);color:#04122b">儲存並套用</button>
+        <span id="tmsg" class="hint"></span>
+      </div>
     </div>
     <div class="card">
       <h2>狀態 Status</h2>
@@ -247,6 +267,41 @@ function connectLive() {
   ws.onclose = () => setTimeout(connectLive, 1500);
   ws.onerror = () => ws.close();
 }
+// translation settings (model / key / base url / context / glossary / languages)
+async function loadTSettings() {
+  try {
+    const s = await (await fetch("/api/settings")).json();
+    $("tmodel").value = s.openrouter_model || "";
+    $("tbase").value = s.openrouter_base_url || "";
+    $("tctx").value = s.openrouter_context_lines ?? 3;
+    $("tlangs").value = s.broadcast_languages || "";
+    $("tconf").checked = !!s.confidential;
+    $("tgloss").value = (s.glossary && Object.keys(s.glossary).length) ? JSON.stringify(s.glossary) : "";
+    $("tkey").placeholder = s.has_key ? "(已設定,留空 = 不變更)" : "(尚未設定)";
+    $("tmsg").textContent = s.translation_ready ? "翻譯就緒" : "翻譯未就緒(缺 key?)";
+  } catch (e) {}
+}
+$("tsave").onclick = async () => {
+  $("tmsg").textContent = "儲存中…";
+  const body = {
+    openrouter_model: $("tmodel").value.trim(),
+    openrouter_base_url: $("tbase").value.trim(),
+    openrouter_context_lines: parseInt($("tctx").value) || 0,
+    broadcast_languages: $("tlangs").value.trim(),
+    confidential: $("tconf").checked,
+  };
+  if ($("tkey").value.trim()) body.api_key = $("tkey").value.trim();
+  const g = $("tgloss").value.trim();
+  if (g) { try { body.glossary = JSON.parse(g); } catch (e) { $("tmsg").textContent = "術語庫 JSON 格式錯誤"; return; } }
+  else { body.glossary = {}; }
+  try {
+    const r = await (await fetch("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
+    $("tkey").value = "";
+    $("tmsg").textContent = r.translation_ready ? "已套用 ✓" : ("錯誤: " + (r.error || ""));
+    loadTSettings();
+  } catch (e) { $("tmsg").textContent = "儲存失敗: " + e; }
+};
+loadTSettings();
 connectLive();
 applyMode();
 </script>

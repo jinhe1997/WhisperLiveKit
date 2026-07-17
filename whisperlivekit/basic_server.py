@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -22,6 +23,72 @@ transcription_engine = None
 broadcast_hub = None
 broadcast_engine = None
 capture_manager = None
+
+# Runtime-editable translation settings (console) persisted to wlk-config.json.
+_SETTINGS_FILE = os.path.join(os.getcwd(), "wlk-config.json")
+_ui_api_key: Optional[str] = None      # UI-set key (None -> engine reads env/.env)
+_ui_glossary: Optional[dict] = None    # UI-set glossary dict (overrides --glossary file)
+
+
+def _load_settings_into_config():
+    """Apply persisted UI settings (wlk-config.json) onto config at startup."""
+    global _ui_api_key, _ui_glossary
+    try:
+        with open(_SETTINGS_FILE, "r", encoding="utf-8") as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        return
+    for k in ("openrouter_model", "openrouter_base_url", "openrouter_context",
+              "openrouter_context_lines", "broadcast_languages", "confidential"):
+        if s.get(k) is not None:
+            setattr(config, k, s[k])
+    if s.get("api_key"):
+        _ui_api_key = s["api_key"]
+    if isinstance(s.get("glossary"), dict):
+        _ui_glossary = s["glossary"]
+
+
+def _current_glossary():
+    from whisperlivekit.translation_openrouter import load_glossary
+    return _ui_glossary if _ui_glossary is not None else load_glossary(getattr(config, "glossary", ""))
+
+
+def rebuild_broadcast_engine():
+    """(Re)build the broadcast translation engine from the current settings."""
+    global broadcast_engine
+    from whisperlivekit.translation_openrouter import OpenRouterEngine
+    try:
+        broadcast_engine = OpenRouterEngine(
+            model=config.openrouter_model,
+            api_key=_ui_api_key,
+            base_url=config.openrouter_base_url,
+            source_language=config.lan,
+            context_text=config.openrouter_context,
+            glossary=_current_glossary(),
+            confidential=getattr(config, "confidential", False),
+        )
+    except Exception as e:
+        broadcast_engine = None
+        logger.warning("Broadcast translation disabled (%s); viewers see original only.", e)
+
+
+def _save_settings():
+    data = {
+        "openrouter_model": config.openrouter_model,
+        "openrouter_base_url": config.openrouter_base_url,
+        "openrouter_context": config.openrouter_context,
+        "openrouter_context_lines": getattr(config, "openrouter_context_lines", 3),
+        "broadcast_languages": config.broadcast_languages,
+        "confidential": getattr(config, "confidential", False),
+        "glossary": _ui_glossary or {},
+    }
+    if _ui_api_key:
+        data["api_key"] = _ui_api_key
+    try:
+        with open(_SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        logger.warning("Could not save settings: %s", e)
 
 _API_TOKEN = getattr(config, "api_token", None) or os.environ.get("WLK_API_TOKEN") or None
 
@@ -47,23 +114,11 @@ async def lifespan(app: FastAPI):
     # Broadcast fan-out layer (spec.md §9 改造 2). Its own OpenRouter engine
     # translates each line into every broadcast language, independent of the
     # per-session --target-language pipeline.
+    # Persisted console settings (wlk-config.json) override the CLI defaults.
+    _load_settings_into_config()
     from whisperlivekit.broadcast import BroadcastHub, parse_languages
     broadcast_hub = BroadcastHub(parse_languages(config.broadcast_languages))
-    try:
-        from whisperlivekit.translation_openrouter import OpenRouterEngine, load_glossary
-        broadcast_engine = OpenRouterEngine(
-            model=config.openrouter_model,
-            base_url=config.openrouter_base_url,
-            source_language=config.lan,
-            context_text=config.openrouter_context,
-            glossary=load_glossary(getattr(config, "glossary", "")),
-            confidential=getattr(config, "confidential", False),
-        )
-    except Exception as e:
-        broadcast_engine = None
-        logger.warning(
-            "Broadcast translation disabled (%s); /live viewers will see original text only.", e
-        )
+    rebuild_broadcast_engine()
 
     # Host console can capture system audio in-process and drive /produce.
     from whisperlivekit.capture import CaptureManager
@@ -266,7 +321,6 @@ async def produce_endpoint(websocket: WebSocket):
     async def flusher():
         ctx_text: dict = {}   # line id -> latest original, kept as recent context
         ctx_order: list = []  # ids in finalize order
-        n_ctx = int(getattr(config, "openrouter_context_lines", 3) or 0)
         try:
             while True:
                 await asyncio.sleep(0.7)
@@ -281,6 +335,7 @@ async def produce_endpoint(websocket: WebSocket):
                 for key, text, st in todo:
                     translations = {}
                     if broadcast_engine is not None:
+                        n_ctx = int(getattr(config, "openrouter_context_lines", 3) or 0)
                         hist = [ctx_text[i] for i in ctx_order[-n_ctx:] if i != key] if n_ctx else None
                         try:
                             translations = await asyncio.to_thread(
@@ -478,6 +533,59 @@ async def api_transcript_reset():
     if broadcast_hub:
         await broadcast_hub.reset()
     return JSONResponse({"ok": True})
+
+
+@app.get("/api/settings")
+async def api_settings_get():
+    """Current translation settings (the API key itself is never returned)."""
+    return JSONResponse({
+        "openrouter_model": config.openrouter_model,
+        "openrouter_base_url": config.openrouter_base_url,
+        "openrouter_context": config.openrouter_context,
+        "openrouter_context_lines": getattr(config, "openrouter_context_lines", 3),
+        "broadcast_languages": config.broadcast_languages,
+        "confidential": getattr(config, "confidential", False),
+        "glossary": _current_glossary(),
+        "has_key": bool(_ui_api_key) or bool(broadcast_engine and getattr(broadcast_engine, "api_key", None)),
+        "translation_ready": broadcast_engine is not None,
+    })
+
+
+@app.post("/api/settings")
+async def api_settings_post(request: Request):
+    """Update translation settings at runtime and persist them to wlk-config.json."""
+    global _ui_api_key, _ui_glossary
+    body = await request.json()
+    if body.get("openrouter_model"):
+        config.openrouter_model = str(body["openrouter_model"]).strip()
+    if body.get("openrouter_base_url"):
+        config.openrouter_base_url = str(body["openrouter_base_url"]).strip()
+    if "openrouter_context" in body:
+        config.openrouter_context = str(body.get("openrouter_context") or "")
+    if "openrouter_context_lines" in body:
+        try:
+            config.openrouter_context_lines = max(0, int(body["openrouter_context_lines"]))
+        except (ValueError, TypeError):
+            pass
+    if "confidential" in body:
+        config.confidential = bool(body["confidential"])
+    if body.get("api_key"):
+        _ui_api_key = str(body["api_key"]).strip()
+    if isinstance(body.get("glossary"), dict):
+        _ui_glossary = body["glossary"]
+    if body.get("broadcast_languages"):
+        config.broadcast_languages = str(body["broadcast_languages"]).strip()
+        from whisperlivekit.broadcast import parse_languages
+        if broadcast_hub:
+            broadcast_hub.languages = parse_languages(config.broadcast_languages)
+    rebuild_broadcast_engine()
+    _save_settings()
+    return JSONResponse({
+        "ok": True,
+        "translation_ready": broadcast_engine is not None,
+        "error": None if broadcast_engine else
+                 "translation not ready — check API key / base URL / confidential setting",
+    })
 
 
 # ---------------------------------------------------------------------------
