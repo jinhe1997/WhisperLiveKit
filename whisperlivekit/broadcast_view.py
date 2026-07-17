@@ -93,6 +93,13 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #preview .plabel { color: var(--accent); opacity: .6; font-size: 12px; margin-right: 8px;
     text-transform: uppercase; font-style: normal; }
   .empty { color: var(--dim); font-size: 18px; padding: 46px 0; }
+  /* overlay mode (Electron floating window): transparent, readable over anything */
+  body.overlay { background: transparent; }
+  body.overlay header { display: none; }
+  body.overlay #feed { padding: 12px 18px 30vh; }
+  body.overlay .tr, body.overlay .ltext, body.overlay .orig, body.overlay #preview {
+    text-shadow: 0 1px 2px #000, 0 0 5px #000, 0 0 2px #000; }
+  body.overlay .orig { color: #d3dae4; }
 </style>
 </head>
 <body data-mode="single" data-lang="">
@@ -124,6 +131,7 @@ else if (params.get("lang")) { document.body.dataset.lang = params.get("lang"); 
 else if (LANGS.length) { document.body.dataset.lang = LANGS[0].code; langSel.value = LANGS[0].code; }
 if (params.get("showOriginal") === "0") document.body.classList.add("no-orig");
 if (params.get("layout")) document.body.dataset.layout = params.get("layout");
+if (params.get("overlay") === "1") document.body.classList.add("overlay");
 // personal mode: ?capture=1 auto-starts system capture on this machine (open & watch)
 if (params.get("capture") === "1") {
   fetch("/api/capture/start", {method:"POST"}).catch(() => {});
@@ -159,23 +167,28 @@ function renderLine(id) {
   const el = els.get(id), msg = data.get(id);
   if (!el || !msg) return;
   const trs = msg.translations || {};
-  const src = msg.detected_language;   // source language: its own row == the original
+  const src = msg.detected_language;   // source language: its own slot == the original
   const lang = document.body.dataset.lang;
-  // single-language view
+  const mode = document.body.dataset.mode;
+  // single-language: the translation, or the original only if this IS the source
+  // language. Otherwise leave it blank -- no "…" placeholder.
   const single = el.querySelector(".tr");
-  const trS = (trs[lang] || "").trim();
-  if (trS) { single.textContent = trS; single.classList.remove("pending"); }
-  else if (lang === src && msg.original) { single.textContent = msg.original; single.classList.remove("pending"); }
-  else { single.textContent = "…"; single.classList.add("pending"); }  // pending: never show the source text in another language's slot
-  // all-languages view
+  const singleText = (trs[lang] || "").trim() || (lang === src ? (msg.original || "") : "");
+  single.textContent = singleText;
+  // all-languages: each row shows its translation (or the original for the source
+  // row); pending rows stay blank, never a placeholder or another language.
+  let anyMulti = false;
   for (const row of el.querySelectorAll(".lrow")) {
     const L = row.dataset.lang, span = row.querySelector(".ltext");
-    const t = (trs[L] || "").trim();
-    if (t) { span.textContent = t; span.classList.remove("pending"); }
-    else if (L === src && msg.original) { span.textContent = msg.original; span.classList.remove("pending"); }
-    else { span.textContent = "…"; span.classList.add("pending"); }
+    const t = (trs[L] || "").trim() || (L === src ? (msg.original || "") : "");
+    span.textContent = t;
+    if (t) anyMulti = true;
   }
   el.querySelector(".orig").textContent = msg.original || "";
+  // Hide a line until it has something to show, so the previous translated line
+  // stays as the last visible content (no "…" flicker; LiveCaptions-style).
+  const hasContent = mode === "all" ? anyMulti : !!singleText;
+  el.style.display = hasContent ? "" : "none";
 }
 
 function upsertLine(msg) {
