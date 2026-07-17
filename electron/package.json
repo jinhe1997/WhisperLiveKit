@@ -1,0 +1,12 @@
+{
+  "name": "wlk-subtitles",
+  "version": "0.1.0",
+  "description": "Always-on-top desktop subtitle window (personal mode) for the meeting-translation system.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}

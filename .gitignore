@@ -112,6 +112,10 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+# Node / Electron
+node_modules/
+electron/dist/
+
 *.wav
 run_*.sh
 
