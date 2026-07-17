@@ -113,6 +113,21 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #cstart { background: var(--accent); color: #04122b; } #cstop { background: #2a313c; color: var(--fg); }
   #cdot { width: 9px; height: 9px; border-radius: 50%; background: #4b5563; display: inline-block; }
   #cdot.on { background: #34d399; box-shadow: 0 0 7px #34d399; }
+  /* settings panel (gear) -- font size, opacity, backing, language, layout */
+  #gear { position: fixed; top: 8px; right: 12px; z-index: 20; cursor: pointer;
+    font-size: 20px; background: none; border: 0; color: var(--fg); opacity: .55; }
+  #gear:hover { opacity: 1; }
+  body.overlay #gear { opacity: 0; }
+  body.overlay:hover #gear { opacity: .7; }
+  #settings { position: fixed; top: 42px; right: 12px; z-index: 20; display: none; width: 244px;
+    background: #12161cf7; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px 16px;
+    box-shadow: 0 10px 34px #000a; }
+  #settings.open { display: block; }
+  #settings label { display: block; font-size: 13px; color: var(--dim); margin: 11px 0 4px; }
+  #settings input[type=range] { width: 100%; }
+  #settings select { width: 100%; padding: 6px 8px; background: #161b22; color: var(--fg);
+    border: 1px solid #30363d; border-radius: 8px; }
+  #settings .chk { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--fg); }
 </style>
 </head>
 <body data-mode="single" data-lang="">
@@ -122,6 +137,20 @@ _TEMPLATE = r"""<!DOCTYPE html>
     <select id="csrc"></select>
     <button id="cstart">▶ 開始</button>
     <button id="cstop">■ 停止</button>
+  </div>
+  <button id="gear" title="設定 Settings">⚙</button>
+  <div id="settings">
+    <label>字級 Font <span id="fsval"></span></label>
+    <input type="range" id="set-fs" min="0.6" max="2.4" step="0.1" value="1">
+    <label id="oplabel">視窗透明 Window opacity <span id="opval"></span></label>
+    <input type="range" id="set-op" min="0.3" max="1" step="0.05" value="1">
+    <label>字幕底色 Backing <span id="bgval"></span></label>
+    <input type="range" id="set-bg" min="0" max="0.9" step="0.05" value="0">
+    <label>語言 Language</label>
+    <select id="set-lang"></select>
+    <label>版面 Layout</label>
+    <select id="set-layout"><option value="rows">堆疊 Rows</option><option value="columns">並排 Columns</option></select>
+    <label class="chk"><input type="checkbox" id="set-orig"> 顯示原文 Show original</label>
   </div>
   <header>
     <span class="title">LIVE 字幕</span>
@@ -272,6 +301,35 @@ function connect() {
     else if (msg.type === "preview") setPreview(msg);
   };
 }
+// settings panel: font size, window opacity (Electron), backing, language, layout, bilingual
+(function initSettings() {
+  const $s = (id) => document.getElementById(id);
+  $s("gear").onclick = () => $s("settings").classList.toggle("open");
+  const SET = JSON.parse(localStorage.getItem("wlk-settings") || "{}");
+  const save = () => localStorage.setItem("wlk-settings", JSON.stringify(SET));
+  const fs = (v) => { document.body.style.setProperty("--fs", v); $s("fsval").textContent = (+v).toFixed(1) + "x"; $s("set-fs").value = v; };
+  const op = (v) => { $s("opval").textContent = Math.round(v * 100) + "%"; $s("set-op").value = v; if (window.overlayAPI) window.overlayAPI.setOpacity(parseFloat(v)); };
+  const bg = (v) => { feed.style.background = v > 0 ? `rgba(11,13,16,${v})` : ""; $s("bgval").textContent = Math.round(v * 100) + "%"; $s("set-bg").value = v; };
+  fs(SET.fs ?? (parseFloat(params.get("fontScale")) || 1));
+  op(SET.op ?? 1);
+  bg(SET.bg ?? 0);
+  $s("set-fs").oninput = (e) => { SET.fs = e.target.value; fs(SET.fs); save(); };
+  $s("set-op").oninput = (e) => { SET.op = e.target.value; op(SET.op); save(); };
+  $s("set-bg").oninput = (e) => { SET.bg = e.target.value; bg(SET.bg); save(); };
+  if (!window.overlayAPI) { $s("oplabel").style.display = "none"; $s("set-op").style.display = "none"; }
+  const sl = $s("set-lang");
+  sl.innerHTML = langSel.innerHTML; sl.value = langSel.value;
+  sl.onchange = () => { langSel.value = sl.value; langSel.dispatchEvent(new Event("change")); };
+  langSel.addEventListener("change", () => { sl.value = langSel.value; });
+  const layout = $s("set-layout");
+  if (SET.layout) document.body.dataset.layout = SET.layout;
+  layout.value = document.body.dataset.layout || "rows";
+  layout.onchange = () => { document.body.dataset.layout = layout.value; SET.layout = layout.value; save(); };
+  const orig = $s("set-orig");
+  if (SET.orig === false) document.body.classList.add("no-orig");
+  orig.checked = !document.body.classList.contains("no-orig");
+  orig.onchange = () => { document.body.classList.toggle("no-orig", !orig.checked); SET.orig = orig.checked; save(); };
+})();
 connect();
 </script>
 </body>

@@ -15,7 +15,8 @@
 //
 //   cd electron && npm install && npm start
 
-const { app, BrowserWindow, globalShortcut } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain } = require("electron");
+const path = require("path");
 
 const BASE = process.env.WLK_BASE || "http://localhost:8000";
 const URLS = {
@@ -58,6 +59,7 @@ function createWindow() {
     resizable: true,
     backgroundColor: personal ? "#00000000" : "#0b0d10",
     title: "即時字幕 · Live subtitles",
+    webPreferences: { preload: path.join(__dirname, "preload.js") },
   });
   if (personal) win.setAlwaysOnTop(true, "screen-saver");
 
@@ -103,7 +105,13 @@ function registerShortcuts() {
   globalShortcut.register("CommandOrControl+Alt+Q", () => app.quit());
 }
 
-app.whenReady().then(() => { createWindow(); registerShortcuts(); });
+app.whenReady().then(() => {
+  createWindow();
+  registerShortcuts();
+  ipcMain.on("set-opacity", (_e, v) => {
+    if (win) win.setOpacity(Math.min(1, Math.max(0.2, Number(v) || 1)));
+  });
+});
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("will-quit", () => globalShortcut.unregisterAll());
 app.on("window-all-closed", () => app.quit());
