@@ -4,4 +4,5 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("overlayAPI", {
   setOpacity: (v) => ipcRenderer.send("set-opacity", v),
+  switchMode: () => ipcRenderer.send("switch-mode"),
 });

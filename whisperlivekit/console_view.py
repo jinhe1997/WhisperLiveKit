@@ -108,7 +108,10 @@ _TEMPLATE = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <header><span class="t">主持控制台</span><span class="sub">Host Console · 開始擷取後把 /view 投影或分享給參會者</span></header>
+  <header><span class="t">主持控制台</span><span class="sub">Host Console · 開始擷取後把 /view 投影或分享給參會者</span>
+    <span style="flex:1"></span>
+    <button id="toPersonal" style="display:none;padding:7px 14px;font-size:13px;background:#2a313c;color:var(--fg)">⇄ 個人 overlay</button>
+  </header>
   <main>
     <div class="card">
       <h2>音訊來源 Audio source</h2>
@@ -301,6 +304,12 @@ $("tsave").onclick = async () => {
     loadTSettings();
   } catch (e) { $("tmsg").textContent = "儲存失敗: " + e; }
 };
+(function () {
+  const tp = document.getElementById("toPersonal");
+  if (tp && window.overlayAPI && window.overlayAPI.switchMode) {
+    tp.style.display = ""; tp.onclick = () => window.overlayAPI.switchMode();
+  }
+})();
 loadTSettings();
 connectLive();
 applyMode();

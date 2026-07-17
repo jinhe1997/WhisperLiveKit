@@ -139,7 +139,8 @@ _TEMPLATE = r"""<!DOCTYPE html>
     <select id="csrc"></select>
     <button id="cstart">▶ 開始</button>
     <button id="cstop">■ 停止</button>
-    <button id="cgear" title="設定 Settings" style="margin-left:auto;background:none;border:0;color:var(--fg);font-size:18px;cursor:pointer;opacity:.75">⚙</button>
+    <button id="cswitch" title="切換到主持台 (Ctrl+Alt+M)" style="display:none;margin-left:auto">⇄ 主持</button>
+    <button id="cgear" title="設定 Settings" style="background:none;border:0;color:var(--fg);font-size:18px;cursor:pointer;opacity:.75">⚙</button>
   </div>
   <button id="gear" title="設定 Settings">⚙</button>
   <div id="settings">
@@ -215,6 +216,10 @@ if (params.get("controls") === "1") {
     try { const s = await (await fetch("/api/status")).json();
       document.getElementById("cdot").className = s.capturing ? "on" : ""; } catch (e) {}
   }, 1000);
+  const sw = document.getElementById("cswitch");
+  if (sw && window.overlayAPI && window.overlayAPI.switchMode) {
+    sw.style.display = ""; sw.onclick = () => window.overlayAPI.switchMode();
+  }
   loadSrc();
 }
 const _fs = parseFloat(params.get("fontScale"));

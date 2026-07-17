@@ -111,6 +111,7 @@ app.whenReady().then(() => {
   ipcMain.on("set-opacity", (_e, v) => {
     if (win) win.setOpacity(Math.min(1, Math.max(0.2, Number(v) || 1)));
   });
+  ipcMain.on("switch-mode", () => switchMode());
 });
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("will-quit", () => globalShortcut.unregisterAll());
