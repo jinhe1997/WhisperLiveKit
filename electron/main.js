@@ -1,25 +1,31 @@
-// Floating, transparent, always-on-top subtitle overlay (LiveCaptions-style) for
-// the meeting-translation system (ui-ux-spec §2.2 personal mode).
+// Unified desktop app for the meeting-translation system (ui-ux-spec §1, §2, §4).
+// Two modes in ONE app, switched at runtime with Ctrl+Alt+M:
 //
-// The window is frameless + transparent so subtitles float over Zoom/anything.
-// It loads the personal viewer (auto-captures this machine's audio) in overlay
-// mode. Frameless windows have no menu bar, so controls are GLOBAL HOTKEYS:
+//   personal : frameless, transparent, always-on-top subtitle OVERLAY that also
+//              records (the viewer's ?controls=1 strip lets you pick the audio
+//              source and start/stop). LiveCaptions-style, floats over Zoom.
+//   host     : normal window showing the full control console (/console) --
+//              source, start/stop, status, QR share, transcript export.
 //
-//   Ctrl+Alt+T   toggle always-on-top
-//   Ctrl+Alt+C   toggle click-through (let clicks pass to the app below)
-//   Ctrl+Alt+↑/↓ more / less opaque
-//   Ctrl+Alt+R   reload      Ctrl+Alt+Q   quit
-//   drag the text to move · drag edges to resize (turn click-through OFF first)
+// Global hotkeys (frameless personal mode has no menu bar):
+//   Ctrl+Alt+M   switch personal <-> host
+//   Ctrl+Alt+T   toggle always-on-top     Ctrl+Alt+C   toggle click-through
+//   Ctrl+Alt+Up/Down   opacity            Ctrl+Alt+R   reload   Ctrl+Alt+Q   quit
+//   drag the text to move (overlay); drag edges to resize
 //
 //   cd electron && npm install && npm start
-//   WLK_URL=http://host:8000/view?...  npm start   # custom server/URL
 
 const { app, BrowserWindow, globalShortcut } = require("electron");
 
-const URL = process.env.WLK_URL ||
-  "http://localhost:8000/view?capture=1&overlay=1&showOriginal=0&fontScale=1.1";
+const BASE = process.env.WLK_BASE || "http://localhost:8000";
+const URLS = {
+  personal: process.env.WLK_URL ||
+    `${BASE}/view?capture=1&overlay=1&controls=1&showOriginal=0&fontScale=1.1`,
+  host: `${BASE}/console`,
+};
 
 let win;
+let mode = "personal";
 let clickThrough = false;
 
 function waitingPage(msg) {
@@ -30,31 +36,38 @@ function waitingPage(msg) {
       <div style="font-size:18px;color:#f4f6fb;margin-bottom:10px">${msg}</div>
       <div style="font-size:12px;line-height:1.7;opacity:.85">重試中… 請先啟動伺服器:<br>
       <code style="color:#4f9dff">py -3 -m whisperlivekit.basic_server --backend faster-whisper --lan auto --broadcast-languages zh-TW,ja,en --pcm-input</code>
-      <br><br>熱鍵:Ctrl+Alt+T 置頂 · Ctrl+Alt+C 點擊穿透 · Ctrl+Alt+↑↓ 透明度 · Ctrl+Alt+Q 離開</div>
+      <br><br>Ctrl+Alt+M 切換模式 · Ctrl+Alt+T 置頂 · Ctrl+Alt+C 穿透 · Ctrl+Alt+↑↓ 透明度 · Ctrl+Alt+Q 離開</div>
     </div></body></html>`;
   return "data:text/html;charset=utf-8," + encodeURIComponent(html);
 }
 
 function load() {
-  if (win) win.loadURL(URL).catch(() => {});
+  if (win) win.loadURL(URLS[mode]).catch(() => {});
 }
 
 function createWindow() {
+  const personal = mode === "personal";
   win = new BrowserWindow({
-    width: 640, height: 260, minWidth: 300, minHeight: 110,
-    frame: false, transparent: true, hasShadow: false,
-    alwaysOnTop: true, resizable: true, skipTaskbar: false,
-    backgroundColor: "#00000000",
+    width: personal ? 640 : 900,
+    height: personal ? 260 : 720,
+    minWidth: 300, minHeight: 120,
+    frame: !personal,
+    transparent: personal,
+    hasShadow: !personal,
+    alwaysOnTop: personal,
+    resizable: true,
+    backgroundColor: personal ? "#00000000" : "#0b0d10",
     title: "即時字幕 · Live subtitles",
   });
-  win.setAlwaysOnTop(true, "screen-saver");
+  if (personal) win.setAlwaysOnTop(true, "screen-saver");
 
-  // Drag the whole window by the subtitle text; keep controls clickable.
   win.webContents.on("did-finish-load", () => {
-    win.webContents.insertCSS(
-      "html,body{-webkit-app-region:drag} " +
-      "select,a,button,input,option{-webkit-app-region:no-drag}"
-    ).catch(() => {});
+    if (mode === "personal") {
+      win.webContents.insertCSS(
+        "html,body{-webkit-app-region:drag} " +
+        "select,a,button,input,option,#ctrlbar,header{-webkit-app-region:no-drag}"
+      ).catch(() => {});
+    }
   });
   win.webContents.on("did-fail-load", () => {
     win.loadURL(waitingPage("等待伺服器… Waiting for server"));
@@ -65,8 +78,17 @@ function createWindow() {
   win.on("closed", () => { win = null; });
 }
 
+function switchMode() {
+  mode = mode === "personal" ? "host" : "personal";
+  clickThrough = false;
+  const old = win;
+  createWindow();                 // new window exists before destroying the old
+  if (old) { old.removeAllListeners("closed"); old.destroy(); }
+}
+
 function registerShortcuts() {
   const opac = (d) => win && win.setOpacity(Math.min(1, Math.max(0.2, win.getOpacity() + d)));
+  globalShortcut.register("CommandOrControl+Alt+M", switchMode);
   globalShortcut.register("CommandOrControl+Alt+T", () => {
     if (win) win.setAlwaysOnTop(!win.isAlwaysOnTop(), "screen-saver");
   });

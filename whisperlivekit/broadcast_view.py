@@ -100,9 +100,29 @@ _TEMPLATE = r"""<!DOCTYPE html>
   body.overlay .tr, body.overlay .ltext, body.overlay .orig, body.overlay #preview {
     text-shadow: 0 1px 2px #000, 0 0 5px #000, 0 0 2px #000; }
   body.overlay .orig { color: #d3dae4; }
+  /* ?controls=1 : capture control strip (personal mode = view + record) */
+  #ctrlbar { position: fixed; top: 0; left: 0; right: 0; display: none; gap: 8px;
+    align-items: center; padding: 8px 12px; background: #0e1116ee; border-bottom: 1px solid var(--line);
+    z-index: 10; transition: opacity .2s; }
+  body.show-ctrl #ctrlbar { display: flex; }
+  body.show-ctrl #feed { padding-top: 60px; }
+  body.overlay.show-ctrl #ctrlbar { opacity: 0; }          /* overlay: reveal on hover */
+  body.overlay.show-ctrl:hover #ctrlbar { opacity: 1; }
+  #ctrlbar select { padding: 6px 8px; font-size: 13px; min-width: 140px; }
+  #ctrlbar button { padding: 6px 12px; font-size: 13px; border-radius: 8px; border: 0; cursor: pointer; }
+  #cstart { background: var(--accent); color: #04122b; } #cstop { background: #2a313c; color: var(--fg); }
+  #cdot { width: 9px; height: 9px; border-radius: 50%; background: #4b5563; display: inline-block; }
+  #cdot.on { background: #34d399; box-shadow: 0 0 7px #34d399; }
 </style>
 </head>
 <body data-mode="single" data-lang="">
+  <div id="ctrlbar">
+    <span id="cdot"></span>
+    <select id="cmode"><option value="system">系統 System</option><option value="process">程式 Process</option></select>
+    <select id="csrc"></select>
+    <button id="cstart">▶ 開始</button>
+    <button id="cstop">■ 停止</button>
+  </div>
   <header>
     <span class="title">LIVE 字幕</span>
     <span id="status">connecting…</span>
@@ -136,6 +156,32 @@ if (params.get("overlay") === "1") document.body.classList.add("overlay");
 if (params.get("capture") === "1") {
   fetch("/api/capture/start", {method:"POST"}).catch(() => {});
   window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api/capture/stop"); } catch (e) {} });
+}
+// ?controls=1 : capture control strip (personal mode also records)
+if (params.get("controls") === "1") {
+  document.body.classList.add("show-ctrl");
+  const cmode = document.getElementById("cmode"), csrc = document.getElementById("csrc");
+  async function loadSrc() {
+    const path = cmode.value === "process" ? "/api/processes" : "/api/devices";
+    try {
+      const items = await (await fetch(path)).json();
+      csrc.innerHTML = (Array.isArray(items) ? items : []).map(d => cmode.value === "process"
+        ? `<option value="${d.pid}">${d.name} (${d.memory_mb}MB)</option>`
+        : `<option value="${d.index}"${d.default ? " selected" : ""}>${d.name}</option>`).join("");
+    } catch (e) {}
+  }
+  cmode.addEventListener("change", loadSrc);
+  document.getElementById("cstart").onclick = () => {
+    const qs = cmode.value === "process" ? `mode=process&pid=${encodeURIComponent(csrc.value)}`
+                                         : `mode=system&device=${encodeURIComponent(csrc.value)}`;
+    fetch(`/api/capture/start?${qs}`, {method:"POST"}).catch(() => {});
+  };
+  document.getElementById("cstop").onclick = () => fetch("/api/capture/stop", {method:"POST"}).catch(() => {});
+  setInterval(async () => {
+    try { const s = await (await fetch("/api/status")).json();
+      document.getElementById("cdot").className = s.capturing ? "on" : ""; } catch (e) {}
+  }, 1000);
+  loadSrc();
 }
 const _fs = parseFloat(params.get("fontScale"));
 if (_fs > 0) document.body.style.setProperty("--fs", _fs);
