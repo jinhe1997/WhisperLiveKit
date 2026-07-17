@@ -70,6 +70,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #feed { flex: 1; overflow-y: auto; padding: 26px 6vw 42vh; scroll-behavior: smooth; }
   .line { padding: 10px 0 16px; border-bottom: 1px solid transparent; }
   .line.enter { animation: rise .28s ease both; }
+  .line.over { display: none !important; }   /* beyond the "lines" limit */
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
   /* single-language mode */
   .tr { font-size: calc(clamp(26px, 3.6vw, 46px) * var(--fs, 1)); line-height: 1.28; font-weight: 650; }
@@ -119,6 +120,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #gear:hover { opacity: 1; }
   body.overlay #gear { opacity: 0; }
   body.overlay:hover #gear { opacity: .7; }
+  body.show-ctrl #gear { display: none; }   /* use the gear inside the control bar */
   #settings { position: fixed; top: 42px; right: 12px; z-index: 20; display: none; width: 244px;
     background: #12161cf7; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px 16px;
     box-shadow: 0 10px 34px #000a; }
@@ -137,15 +139,18 @@ _TEMPLATE = r"""<!DOCTYPE html>
     <select id="csrc"></select>
     <button id="cstart">▶ 開始</button>
     <button id="cstop">■ 停止</button>
+    <button id="cgear" title="設定 Settings" style="margin-left:auto;background:none;border:0;color:var(--fg);font-size:18px;cursor:pointer;opacity:.75">⚙</button>
   </div>
   <button id="gear" title="設定 Settings">⚙</button>
   <div id="settings">
     <label>字級 Font <span id="fsval"></span></label>
     <input type="range" id="set-fs" min="0.6" max="2.4" step="0.1" value="1">
-    <label id="oplabel">視窗透明 Window opacity <span id="opval"></span></label>
+    <label>背景不透明 Background <span id="bgval"></span></label>
+    <input type="range" id="set-bg" min="0" max="1" step="0.05" value="0.5">
+    <label>顯示行數 Lines <span id="lnval"></span></label>
+    <input type="range" id="set-lines" min="1" max="15" step="1" value="15">
+    <label id="oplabel">整體透明 Whole window <span id="opval"></span></label>
     <input type="range" id="set-op" min="0.3" max="1" step="0.05" value="1">
-    <label>字幕底色 Backing <span id="bgval"></span></label>
-    <input type="range" id="set-bg" min="0" max="0.9" step="0.05" value="0">
     <label>語言 Language</label>
     <select id="set-lang"></select>
     <label>版面 Layout</label>
@@ -219,6 +224,7 @@ langSel.addEventListener("change", () => {
   if (langSel.value === "__all__") document.body.dataset.mode = "all";
   else { document.body.dataset.mode = "single"; document.body.dataset.lang = langSel.value; }
   for (const id of order) renderLine(id);   // in-place, no rebuild
+  limitLines();
 });
 
 function makeLineEl(id) {
@@ -263,7 +269,15 @@ function renderLine(id) {
   // Hide a line until it has something to show, so the previous translated line
   // stays as the last visible content (no "…" flicker; LiveCaptions-style).
   const hasContent = mode === "all" ? anyMulti : !!singleText;
+  el.dataset.has = hasContent ? "1" : "0";
   el.style.display = hasContent ? "" : "none";
+}
+
+let maxLines = 15;
+function limitLines() {
+  const vis = order.map((id) => els.get(id)).filter((el) => el && el.dataset.has === "1");
+  const cut = vis.length - maxLines;
+  vis.forEach((el, i) => el.classList.toggle("over", i < cut));
 }
 
 function upsertLine(msg) {
@@ -276,6 +290,7 @@ function upsertLine(msg) {
   }
   data.set(msg.id, msg);
   renderLine(msg.id);
+  limitLines();
   if (atBottom) feed.scrollTop = feed.scrollHeight;
 }
 
@@ -304,18 +319,24 @@ function connect() {
 // settings panel: font size, window opacity (Electron), backing, language, layout, bilingual
 (function initSettings() {
   const $s = (id) => document.getElementById(id);
-  $s("gear").onclick = () => $s("settings").classList.toggle("open");
+  const toggle = () => $s("settings").classList.toggle("open");
+  $s("gear").onclick = toggle;
+  if ($s("cgear")) $s("cgear").onclick = toggle;
   const SET = JSON.parse(localStorage.getItem("wlk-settings") || "{}");
   const save = () => localStorage.setItem("wlk-settings", JSON.stringify(SET));
   const fs = (v) => { document.body.style.setProperty("--fs", v); $s("fsval").textContent = (+v).toFixed(1) + "x"; $s("set-fs").value = v; };
   const op = (v) => { $s("opval").textContent = Math.round(v * 100) + "%"; $s("set-op").value = v; if (window.overlayAPI) window.overlayAPI.setOpacity(parseFloat(v)); };
   const bg = (v) => { feed.style.background = v > 0 ? `rgba(11,13,16,${v})` : ""; $s("bgval").textContent = Math.round(v * 100) + "%"; $s("set-bg").value = v; };
+  const overlayMode = document.body.classList.contains("overlay");
   fs(SET.fs ?? (parseFloat(params.get("fontScale")) || 1));
   op(SET.op ?? 1);
-  bg(SET.bg ?? 0);
+  bg(SET.bg ?? (overlayMode ? 0.5 : 0));   // overlay: readable semi-opaque bar by default (adjustable)
+  const ln = (v) => { maxLines = parseInt(v) || 15; $s("lnval").textContent = maxLines >= 15 ? "全部" : maxLines; $s("set-lines").value = v; limitLines(); };
+  ln(SET.lines ?? (overlayMode ? 3 : 15));
   $s("set-fs").oninput = (e) => { SET.fs = e.target.value; fs(SET.fs); save(); };
   $s("set-op").oninput = (e) => { SET.op = e.target.value; op(SET.op); save(); };
   $s("set-bg").oninput = (e) => { SET.bg = e.target.value; bg(SET.bg); save(); };
+  $s("set-lines").oninput = (e) => { SET.lines = e.target.value; ln(SET.lines); save(); };
   if (!window.overlayAPI) { $s("oplabel").style.display = "none"; $s("set-op").style.display = "none"; }
   const sl = $s("set-lang");
   sl.innerHTML = langSel.innerHTML; sl.value = langSel.value;
