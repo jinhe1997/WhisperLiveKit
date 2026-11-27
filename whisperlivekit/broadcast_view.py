@@ -70,6 +70,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
   #feed { flex: 1; overflow-y: auto; padding: 26px 6vw 42vh; scroll-behavior: smooth; }
   .line { padding: 10px 0 16px; border-bottom: 1px solid transparent; }
   .line.enter { animation: rise .28s ease both; }
+  .spk { font-size: calc(13px * var(--fs, 1)); font-weight: 700; letter-spacing: .02em; margin-bottom: 2px; }
+  .spk:empty { display: none; }
+  body.overlay .spk { text-shadow: 0 1px 2px #000, 0 0 4px #000; }
   .line.over { display: none !important; }   /* beyond the "lines" limit */
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
   /* single-language mode */
@@ -235,6 +238,8 @@ langSel.addEventListener("change", () => {
 function makeLineEl(id) {
   const div = document.createElement("div");
   div.className = "line enter";
+  const spk = document.createElement("div"); spk.className = "spk";
+  div.appendChild(spk);
   const tr = document.createElement("div"); tr.className = "tr";
   const langs = document.createElement("div"); langs.className = "langs";
   for (const L of LANGS) {
@@ -271,11 +276,23 @@ function renderLine(id) {
     if (t) anyMulti = true;
   }
   el.querySelector(".orig").textContent = msg.original || "";
+  // speaker label (named speakers, e.g. from Zoom captions), stable color per name
+  const spk = el.querySelector(".spk");
+  const name = typeof msg.speaker === "string" ? msg.speaker : "";
+  spk.textContent = name;
+  if (name) spk.style.color = speakerColor(name);
   // Hide a line until it has something to show, so the previous translated line
   // stays as the last visible content (no "…" flicker; LiveCaptions-style).
   const hasContent = mode === "all" ? anyMulti : !!singleText;
   el.dataset.has = hasContent ? "1" : "0";
   el.style.display = hasContent ? "" : "none";
+}
+
+const SPK_COLORS = ["#4f9dff", "#f59e0b", "#34d399", "#f472b6", "#a78bfa", "#22d3ee", "#fb7185", "#facc15"];
+function speakerColor(name) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return SPK_COLORS[h % SPK_COLORS.length];
 }
 
 let maxLines = 15;

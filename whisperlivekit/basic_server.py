@@ -387,6 +387,76 @@ async def produce_endpoint(websocket: WebSocket):
         await audio_processor.cleanup()
 
 
+# --- Text captions in (e.g. Zoom's own live captions read by
+# zoom_captions_client.py): skip local ASR, reuse translate + fan-out. ---
+_caption_state: dict = {}     # id -> dict(text, speaker, changed, last_tx, tr_text, tr_map)
+_caption_ctx: list = []       # recent finalized originals, for translation context
+_caption_task: Optional[asyncio.Task] = None
+
+
+async def _caption_flusher():
+    import time as _time
+    while True:
+        await asyncio.sleep(0.5)
+        now = _time.monotonic()
+        todo = [(k, st) for k, st in list(_caption_state.items())
+                if st["text"] and st["tr_text"] != st["text"]
+                and (now - st["changed"] >= 1.2 or now - st["last_tx"] >= 4.0)]
+        for key, st in todo:
+            text = st["text"]
+            translations = {}
+            if broadcast_engine is not None:
+                n_ctx = int(getattr(config, "openrouter_context_lines", 3) or 0)
+                hist = _caption_ctx[-n_ctx:] if n_ctx else None
+                try:
+                    translations = await asyncio.to_thread(
+                        broadcast_engine.translate, text, broadcast_hub.languages, hist)
+                except Exception as e:
+                    logger.warning("Caption translation failed: %s", e)
+            st["tr_text"], st["tr_map"], st["last_tx"] = text, translations, now
+            if st["text"] == text:
+                _caption_ctx.append(text)
+                del _caption_ctx[:-10]
+            await broadcast_hub.publish({
+                "type": "line", "id": key, "original": text, "speaker": st["speaker"],
+                "detected_language": None, "start": st["start"], "end": None,
+                "translations": translations,
+            }, store=True)
+        if len(_caption_state) > 200:
+            for k in list(_caption_state)[:-100]:
+                _caption_state.pop(k, None)
+
+
+@app.post("/api/caption")
+async def api_caption(request: Request):
+    """Body: {"id": str, "text": str, "speaker": str?}. The same id may be
+    posted repeatedly as the caption grows; it is translated once idle."""
+    global _caption_task
+    if not _token_ok(_bearer_token(request)):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    import time as _time
+    body = await request.json()
+    key, text = str(body.get("id", "")), (body.get("text") or "").strip()
+    if not key or not text:
+        return JSONResponse({"error": "id and text required"}, status_code=400)
+    if _caption_task is None or _caption_task.done():
+        _caption_task = asyncio.create_task(_caption_flusher())
+    st = _caption_state.get(key)
+    now = _time.monotonic()
+    if st is None:
+        st = _caption_state[key] = {"text": "", "speaker": body.get("speaker"), "changed": now,
+                                    "last_tx": now, "tr_text": None, "tr_map": {},
+                                    "start": _time.strftime("%H:%M:%S")}
+    if text != st["text"]:
+        st["text"], st["changed"] = text, now
+        await broadcast_hub.publish({
+            "type": "line", "id": key, "original": text, "speaker": st["speaker"],
+            "detected_language": None, "start": st["start"], "end": None,
+            "translations": st["tr_map"],  # keep the previous translation visible while the line grows
+        }, store=False)
+    return JSONResponse({"ok": True})
+
+
 @app.websocket("/live")
 async def live_endpoint(websocket: WebSocket):
     """Viewer: read-only translated-subtitle stream. Language is chosen in the
